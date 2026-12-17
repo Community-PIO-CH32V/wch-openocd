@@ -151,6 +151,9 @@ static int gdb_report_register_access_error;
 /* enabled by default */
 static int gdb_use_target_description = 1;
 
+/* WCH v2.13: global, initialized to 1, unused */
+bool regback = true;
+
 /* current processing free-run type, used by file-I/O */
 static char gdb_running_type;
 
