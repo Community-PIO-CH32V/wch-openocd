@@ -208,7 +208,7 @@ FLASH_BANK_COMMAND_HANDLER(ch32x_flash_bank_command)
 
 	return ERROR_OK;
 }
-static int get_ch32x_info(struct flash_bank *bank, char *buf, int buf_size)
+static int get_ch32x_info(struct flash_bank *bank, struct command_invocation *cmd)
 {
 	return ERROR_OK;
 }
@@ -406,7 +406,7 @@ static int ch32x_write_options(struct flash_bank *bank)
 
 	/* program option bytes */
 	for(int i=0;i<8;i++){
-		retval = target_read_u16(target, ch32_OB_RDP+ 16*i , pbuf[i]);
+		retval = target_read_u16(target, ch32_OB_RDP+ 16*i , &pbuf[i]);
 		if (retval != ERROR_OK)
 			return retval;
 	}
@@ -511,7 +511,8 @@ static int ch32x_erase(struct flash_bank *bank, int first, int last)
 	return ERROR_OK;
 }
 
-static int ch32x_protect(struct flash_bank *bank, int set, int first, int last)
+static int ch32x_protect(struct flash_bank *bank, int set, unsigned int first,
+		unsigned int last)
 {
 	
 	struct target *target = bank->target;
