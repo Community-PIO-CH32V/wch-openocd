@@ -1329,6 +1329,7 @@ void wlink_reset()
 }
 void wlink_quitreset(void)
 {
+	/* WCH v2.13: resume via the DM instead of the probe's 81 0b reset */
 	unsigned char txbuf[4];
 	unsigned char rxbuf[4];
 	unsigned long len = 4;
@@ -1336,24 +1337,40 @@ void wlink_quitreset(void)
 	unsigned long oData;
 	unsigned char oOP;
 	unsigned char iAddr;
-	txbuf[0] = 0x81;
-	txbuf[1] = 0x0b;
-	txbuf[2] = 0x01;
-	txbuf[3] = 0x01;
-	pWriteData(0, 1, txbuf, &len);
-	len = 4;
-	pReadData(0, 1, rxbuf, &len);
-    usleep(300000);
+	if (dbgtool) {
+		if (riscvchip == 0xc6) {
+			DMI_OP(0, 0x10, 0x00010001, 2, &oAddr, &oData, &oOP);
+			DMI_OP(0, 0x10, 0x40010001, 2, &oAddr, &oData, &oOP);
+			DMI_OP(0, 0x10, 0x40010001, 2, &oAddr, &oData, &oOP);
+			DMI_OP(0, 0x10, 0x00000001, 2, &oAddr, &oData, &oOP);
+			DMI_OP(0, 0x10, 0x40000001, 2, &oAddr, &oData, &oOP);
+			DMI_OP(0, 0x10, 0x40000001, 2, &oAddr, &oData, &oOP);
+			return;
+		}
+		return;
+	}
+	if (riscvchip == 0xc6) {
+		DMI_OP(0, 0x10, 0x00010001, 2, &oAddr, &oData, &oOP);
+		DMI_OP(0, 0x10, 0x40010003, 2, &oAddr, &oData, &oOP);
+		DMI_OP(0, 0x10, 0x40010001, 2, &oAddr, &oData, &oOP);
+		DMI_OP(0, 0x10, 0x00000001, 2, &oAddr, &oData, &oOP);
+		DMI_OP(0, 0x10, 0x40000001, 2, &oAddr, &oData, &oOP);
+		DMI_OP(0, 0x10, 0x40000001, 2, &oAddr, &oData, &oOP);
+		return;
+	}
 	DMI_OP(0, 0x10, 0x00000001, 2, &oAddr, &oData, &oOP);
-	DMI_OP(0, 0x10, 0x90000001, 2, &oAddr, &oData, &oOP);
+	DMI_OP(0, 0x10, 0x40000003, 2, &oAddr, &oData, &oOP);
 	DMI_OP(0, 0x10, 0x00000001, 2, &oAddr, &oData, &oOP);
+	DMI_OP(0, 0x10, 0x50000001, 2, &oAddr, &oData, &oOP);
+	DMI_OP(0, 0x11, iAddr, 1, &oAddr, &oData, &oOP);
 	DMI_OP(0, 0x10, 0x40000001, 2, &oAddr, &oData, &oOP);
-	usleep(1000);
+	usleep(300000);
 	oAddr = 0;
 	oData = 0;
 	oOP = 0;
 	iAddr = 0;
 	DMI_OP(0, 0x11, iAddr, 1, &oAddr, &oData, &oOP);
+	return;
 }
 void wlink_softreset(void){
 	unsigned char txbuf[4];
