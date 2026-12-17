@@ -1389,6 +1389,7 @@ void wlink_ramcodewrite(uint8_t *buffer, int size)
 
 void wlink_getromram(uint32_t *rom, uint32_t *ram)
 {
+	unsigned char unused[5];	/* WCH v2.13: unreferenced local */
 	unsigned char txbuf[4];
 	unsigned char rxbuf[4];
 	unsigned long len = 4;
@@ -1443,6 +1444,19 @@ void wlink_getromram(uint32_t *rom, uint32_t *ram)
 	pWriteData(0, 1, txbuf, &len);
 	len = 4;
 	pReadData(0, 1, rxbuf, &len);
+	if (riscvchip == 0xa6) {	/* WCH v2.13: CH32V4x7 */
+		switch (rxbuf[3]) {
+		case 2:
+			*rom = 512;
+			*ram = 200;
+			break;
+		case 3:
+			*rom = 576;
+			*ram = 136;
+			break;
+		}
+		return;
+	}
 	if (chip_type == 0x30700508 || chip_type == 0x30710508 || chip_type == 0x30730508 || chip_type == 0x30300504 || chip_type == 0x30310504)
 		type_A = true;
 	if (chip_type == 0x30720508 || chip_type == 0x30740508)
