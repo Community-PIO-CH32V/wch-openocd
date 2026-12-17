@@ -2696,6 +2696,162 @@ static int read_memory_abstract(struct target *target, target_addr_t address,
  * sizes supported are 1, 2, and 4 bytes despite the spec's support of 8 and 16
  * byte aamsize fields in the memory access abstract command.
  */
+/* WCH v2.13: block memory access via abstractauto (autoexecdata[0]) and
+ * an access-memory command with aampostincrement. */
+static int read_memory_abstract_auto_iner(struct target *target, target_addr_t address,
+		uint32_t size, uint32_t count, uint8_t *buffer, uint32_t increment)
+{
+	RISCV013_INFO(info);
+	int result = ERROR_OK;
+	uint32_t value = 0;
+	uint32_t *p = &value;
+	int i = 0;
+
+	dmi_write(target, DM_ABSTRACTAUTO, 1);
+	dmi_write(target, DM_DATA1, address);
+	switch (size) {
+	case 1:
+		dmi_write(target, DM_COMMAND, 0x2080000);
+		break;
+	case 2:
+		dmi_write(target, DM_COMMAND, 0x2180000);
+		break;
+	case 4:
+		dmi_write(target, DM_COMMAND, 0x2280000);
+		break;
+	default:
+		result = ERROR_FAIL;
+		return result;
+	}
+	while (1) {
+		dmi_read(target, &value, DM_DATA0);
+		switch (size) {
+		case 1:
+			buffer[i] = *(uint8_t *)p;
+			break;
+		case 2:
+			*(uint16_t *)(buffer + i * 2) = *(uint16_t *)p;
+			break;
+		case 4:
+			*(uint32_t *)(buffer + i * 4) = *p;
+			break;
+		default:
+			result = ERROR_FAIL;
+			return result;
+		}
+		i++;
+		if (count < 3)
+			dmi_write(target, DM_ABSTRACTAUTO, 0);
+		count--;
+		if (count == 0)
+			break;
+	}
+
+	uint32_t abstractcs = 0;
+	result = wait_for_idle(target, &abstractcs);
+	info->cmderr = get_field(abstractcs, DM_ABSTRACTCS_CMDERR);
+	if (info->cmderr != CMDERR_NONE || result != ERROR_OK) {
+		dmi_write(target, DM_ABSTRACTCS, DM_ABSTRACTCS_CMDERR);
+		return ERROR_FAIL;
+	}
+	return result;
+}
+
+static int read_memory_abstract_auto(struct target *target, target_addr_t address,
+		uint32_t size, uint32_t count, uint8_t *buffer, uint32_t increment)
+{
+	RISCV013_INFO(info);
+	int result = ERROR_OK;
+	int i = 0;
+	int remaining = count;
+
+	if (count <= 0x1000) {
+		result = read_memory_abstract_auto_iner(target, address, size, count, buffer, increment);
+		if (result == ERROR_FAIL)
+			return result;
+	} else {
+		while (1) {
+			result = read_memory_abstract_auto_iner(target, address + i * 0x1000, size,
+					0x1000, buffer + i * 0x1000, increment);
+			if (result == ERROR_FAIL)
+				return result;
+			i++;
+			remaining -= 0x1000;
+			if (remaining <= 0x1000)
+				break;
+		}
+		result = read_memory_abstract_auto_iner(target, address + i * 0x1000, size,
+				remaining, buffer + i * 0x1000, increment);
+		if (result == ERROR_FAIL)
+			return result;
+	}
+	return result;
+}
+
+static int write_memory_abstract_auto(struct target *target, target_addr_t address,
+		uint32_t size, uint32_t count, const uint8_t *buffer)
+{
+	RISCV013_INFO(info);
+	int result = ERROR_OK;
+	uint32_t value = 0;
+	uint32_t *p = &value;
+	int i = 1;
+
+	dmi_write(target, DM_DATA1, address);
+	switch (size) {
+	case 1:
+		dmi_write(target, DM_DATA0, *buffer);
+		dmi_write(target, DM_COMMAND, 0x2090000);
+		break;
+	case 2:
+		dmi_write(target, DM_DATA0, *(uint16_t *)buffer);
+		dmi_write(target, DM_COMMAND, 0x2190000);
+		break;
+	case 4:
+		dmi_write(target, DM_DATA0, *(uint32_t *)buffer);
+		dmi_write(target, DM_COMMAND, 0x2290000);
+		break;
+	default:
+		result = ERROR_FAIL;
+		return result;
+	}
+	if (count == 1)
+		return result;
+
+	dmi_write(target, DM_ABSTRACTAUTO, 1);
+	while (1) {
+		switch (size) {
+		case 1:
+			dmi_write(target, DM_DATA0, buffer[i]);
+			break;
+		case 2:
+			dmi_write(target, DM_DATA0, *(uint16_t *)(buffer + i * 2));
+			break;
+		case 4:
+			dmi_write(target, DM_DATA0, *(uint32_t *)(buffer + i * 4));
+			break;
+		default:
+			result = ERROR_FAIL;
+			return result;
+		}
+		i++;
+		count--;
+		if (count <= 2) {
+			dmi_write(target, DM_ABSTRACTAUTO, 0);
+			break;
+		}
+	}
+
+	uint32_t abstractcs = 0;
+	result = wait_for_idle(target, &abstractcs);
+	info->cmderr = get_field(abstractcs, DM_ABSTRACTCS_CMDERR);
+	if (info->cmderr != CMDERR_NONE || result != ERROR_OK) {
+		dmi_write(target, DM_ABSTRACTCS, DM_ABSTRACTCS_CMDERR);
+		return ERROR_FAIL;
+	}
+	return result;
+}
+
 static int write_memory_abstract(struct target *target, target_addr_t address,
 		uint32_t size, uint32_t count, const uint8_t *buffer)
 {
@@ -3214,6 +3370,18 @@ static int read_memory(struct target *target, target_addr_t address,
 	char *progbuf_result = "disabled";
 	char *sysbus_result = "disabled";
 	char *abstract_result = "disabled";
+
+	/* WCH v2.13: try block reads with abstractauto first */
+	if (riscvchip != 0xc6 && count > 4) {
+		uint32_t abstractauto = 0;
+		dmi_write(target, DM_ABSTRACTAUTO, 1);
+		dmi_read(target, &abstractauto, DM_ABSTRACTAUTO);
+		if (abstractauto & 1) {
+			ret = read_memory_abstract_auto(target, address, size, count, buffer, increment);
+			if (ret == ERROR_OK)
+				return ret;
+		}
+	}
 
 	for (unsigned int i = 0; i < RISCV_NUM_MEM_ACCESS_METHODS; i++) {
 		int method = r->mem_access_methods[i];
