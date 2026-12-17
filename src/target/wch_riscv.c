@@ -47,6 +47,8 @@ static enum {
 static int riscv_resume_go_all_harts(struct target *target);
 extern unsigned char riscvchip;
 extern unsigned  int  chip_type;
+extern bool firstb;	/* WCH v2.13, wch_riscv-013.c */
+extern bool V5F;
 
 static struct target_type *get_target_type(struct target *target)
 {
@@ -496,10 +498,10 @@ int wch_riscv_add_breakpoint(struct target *target, struct breakpoint *breakpoin
 	LOG_TARGET_DEBUG(target, "@0x%" TARGET_PRIxADDR, breakpoint->address);
 	
 	assert(breakpoint);
-	if((riscvchip==6 ||(((uint16_t)chip_type) ==0x050c)||((chip_type) ==0x92000009)||(riscvchip==0x0c)||(riscvchip==0x0e)||(riscvchip==0x46)||(riscvchip==0x0f)||(riscvchip==0x86)||(riscvchip==0x4b)||(riscvchip==0x8e)) &&  target->breakpoints )	
+	if((riscvchip==6 ||(((uint16_t)chip_type) ==0x050c)||((chip_type) ==0x92000009)||(riscvchip==0x0c)||(riscvchip==0x0e)||(riscvchip==0x46)||(riscvchip==0x0f)||(riscvchip==0x86)||(riscvchip==0x4b)||(riscvchip==0x8e)||(riscvchip==0x8b)||(riscvchip==0xcb)||(riscvchip==0xc6 && target->coreid==1)||(riscvchip==0xce)||(riscvchip==0xc6 && (chip_type&0xf0))||(riscvchip==0xa6)||(riscvchip==0xe6)||(riscvchip==0xab) &&  target->breakpoints))	
 		breakpoint->type = BKPT_HARD;
 
-	if((riscvchip==6 ||(((uint16_t)chip_type) ==0x050c)||(riscvchip==0x0b && (chip_type !=0x92000009))||(riscvchip==0x0c)||(riscvchip==0x0e)) && breakpoint->type == BKPT_HARD && target->breakpoints ){
+	if((riscvchip==6 ||(((uint16_t)chip_type) ==0x050c)||(riscvchip==0x0b && (chip_type !=0x92000009))||(riscvchip==0x0c)||(riscvchip==0x0e)||(riscvchip==0xc6 && target->coreid==1)||(riscvchip==0xc6 && (chip_type&0xf0))||(riscvchip==0xab) && breakpoint->type == BKPT_HARD && target->breakpoints)){
 			
 			struct breakpoint *p= target->breakpoints->next;
 			int len=0;
@@ -510,9 +512,17 @@ int wch_riscv_add_breakpoint(struct target *target, struct breakpoint *breakpoin
 			if(len>3)
 				breakpoint->type = BKPT_SOFT;		
 		}
-	if(riscvchip==1||riscvchip==2||riscvchip==3 ||riscvchip==7 ||riscvchip==9  ||riscvchip==0x4E ||riscvchip==0x0a ||(((uint16_t)chip_type) ==0x0500)&&(riscvchip!=0x8e)){
+	if(riscvchip==1||riscvchip==2||riscvchip==3 ||riscvchip==7 ||riscvchip==9  ||riscvchip==0x4E ||riscvchip==0x0a ||(((uint16_t)chip_type) ==0x1500)&&(riscvchip==0x05) ||(((uint16_t)chip_type) ==0x0500)&&(riscvchip!=0xce)&&(riscvchip!=0x8e)||(riscvchip==0xc6 && target->coreid==0 && (((uint16_t)chip_type)&0xf0)==0)){
 			breakpoint->type = BKPT_SOFT;
 		}
+	/* WCH v2.13: CH32H41x V3F, only one breakpoint in flash per reset */
+	if (riscvchip == 0xc6 && target->coreid == 0 && breakpoint->address < 0x20000000 && ((uint16_t)chip_type & 0xf0) == 0) {
+		if (firstb) {
+			LOG_ERROR("THE ADDRESS DONOT SUPPORT ENABLE BREAKPOINT");
+			return ERROR_FAIL;
+		}
+		firstb = 1;
+	}
 
 	
 	if (breakpoint->type == BKPT_SOFT) {

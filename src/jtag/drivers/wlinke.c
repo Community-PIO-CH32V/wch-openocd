@@ -112,6 +112,7 @@ int iocontrol =0;
 unsigned long  poutput = -1;
 // bool protectcheck=false;
 unsigned char riscvchip;
+extern bool V5F;	/* WCH v2.13, wch_riscv-013.c */
 unsigned int chip_type;
 unsigned long chipiaddr;
 unsigned long pagesize;
@@ -2540,6 +2541,23 @@ if((strcmp(arc,"CH32V1x")==0)||(strcmp(arc,"CH32V10x")==0)){
 		riscvchip=0x4b;
 	}else if(strcmp(arc,"CH32M030")==0){
 		riscvchip=0x8e;	
+	}else if(strcmp(arc,"CH32H417")==0){
+		riscvchip=0xc6;
+	}else if(strcmp(arc,"CH32H417V5F")==0){
+		riscvchip=0xc6;
+		V5F=1;
+	}else if(strcmp(arc,"CH32V205")==0){
+		riscvchip=0xce;
+	}else if((strcmp(arc,"CH572")==0) ||(strcmp(arc,"CH570")==0) ||(strcmp(arc,"CH570/2")==0) ){
+		riscvchip=0x8b;
+	}else if((strcmp(arc,"CH595")==0) ||(strcmp(arc,"CH596")==0) ||(strcmp(arc,"CH595/6")==0) ){
+		riscvchip=0xcb;
+	}else if((strcmp(arc,"CH32V467")==0) ||(strcmp(arc,"CH32V4X7")==0) ||(strcmp(arc,"CH32V407")==0) ){
+		riscvchip=0xa6;
+	}else if(strcmp(arc,"CH32X315")==0){
+		riscvchip=0xe6;
+	}else if(strcmp(arc,"CH586/7")==0){
+		riscvchip=0xab;
 	}
 	else{
 		LOG_ERROR("Unknown Chip");
