@@ -471,6 +471,78 @@ COMMAND_HANDLER(cmsis_dap_handle_usb_interface_command)
 	return ERROR_OK;
 }
 
+/* WCH v2.13: CH32F read protection over the WCH-Link in ARM mode */
+extern int wch_arm_chip;
+struct libusb_device_handle *wlink_dev_handle;
+
+void armchipid(const char *name)
+{
+	if (name != NULL) {
+		if (strcmp(name, "CH32F1x") == 0 || strcmp(name, "CH32F10x") == 0)
+			wch_arm_chip = 1;
+		else if (strcmp(name, "CH32F2x") == 0 || strcmp(name, "CH32F20x") == 0)
+			wch_arm_chip = 2;
+		else
+			LOG_ERROR("The chip_id is empty");
+	}
+	return;
+}
+
+void armflashprotect(uint8_t protect)
+{
+	int transferred = 0;
+	int timeout = 300;
+	uint8_t txbuf[5] = {0x81, 0x0c, 0x02, 0x08, 0x01};
+	uint8_t query[4] = {0x81, 0x0d, 0x01, 0x01};
+	uint8_t reset[4] = {0x81, 0x0b, 0x01, 0x00};
+	uint8_t end[4] = {0x81, 0x06, 0x01, 0x04};
+	uint8_t rxbuf[20];
+
+	if (wch_arm_chip == 1)
+		txbuf[3] = 0x04;
+	if (wch_arm_chip == 2)
+		txbuf[3] = 0x08;
+	libusb_bulk_transfer(wlink_dev_handle, 0x02, txbuf, 5, &transferred, timeout);
+	libusb_bulk_transfer(wlink_dev_handle, 0x83, rxbuf, 4, &transferred, timeout);
+	uint8_t protbuf[11] = {0x81, 0x06, 0x08, 0x03, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+	protbuf[3] = protect;
+	libusb_bulk_transfer(wlink_dev_handle, 0x02, protbuf, 11, &transferred, timeout);
+	libusb_bulk_transfer(wlink_dev_handle, 0x83, rxbuf, 4, &transferred, timeout);
+	usleep(500000);
+	libusb_bulk_transfer(wlink_dev_handle, 0x02, reset, 4, &transferred, timeout);
+	libusb_bulk_transfer(wlink_dev_handle, 0x83, rxbuf, 4, &transferred, timeout);
+	libusb_bulk_transfer(wlink_dev_handle, 0x02, query, 4, &transferred, timeout);
+	usleep(1000);
+	libusb_bulk_transfer(wlink_dev_handle, 0x83, rxbuf, 7, &transferred, timeout);
+	libusb_bulk_transfer(wlink_dev_handle, 0x02, txbuf, 5, &transferred, timeout);
+	libusb_bulk_transfer(wlink_dev_handle, 0x83, rxbuf, 4, &transferred, timeout);
+	libusb_bulk_transfer(wlink_dev_handle, 0x02, end, 4, &transferred, timeout);
+	libusb_bulk_transfer(wlink_dev_handle, 0x83, rxbuf, 4, &transferred, timeout);
+	if (protect == 3 && rxbuf[3] == 1)
+		LOG_INFO("Success to Enable Read-Protect");
+	else if (protect == 2 && rxbuf[3] == 0)
+		LOG_INFO("Success to Disable Read-Protect");
+	else {
+		LOG_ERROR("Operation failed");
+		return;
+	}
+	return;
+}
+
+void wlink_armversion(struct cmsis_dap *dap)
+{
+	int transferred = 0;
+	uint8_t txbuf[4] = {0x81, 0x0d, 0x01, 0x01};
+	int len = 7;
+	char *name = NULL;
+	uint8_t rxbuf[20];
+
+	wlink_dev_handle = dap->bdata->dev_handle;
+	libusb_bulk_transfer(dap->bdata->dev_handle, 0x02, txbuf, 4, &transferred, 300);
+	usleep(1000);
+	libusb_bulk_transfer(dap->bdata->dev_handle, 0x83, rxbuf, len, &transferred, 300);
+}
+
 const struct command_registration cmsis_dap_usb_subcommand_handlers[] = {
 	{
 		.name = "interface",

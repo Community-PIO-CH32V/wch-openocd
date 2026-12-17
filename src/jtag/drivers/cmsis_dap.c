@@ -73,6 +73,13 @@ static const struct cmsis_dap_backend *const cmsis_dap_backends[] = {
  * PID 0x0204: MBED CMSIS-DAP
  */
 
+/* WCH v2.13: CH32F read protection over the WCH-Link in ARM mode */
+int wch_arm_chip = 0;
+uint8_t protect_stat = 0;
+extern void armchipid(const char *name);
+extern void armflashprotect(uint8_t protect);
+extern void wlink_armversion(struct cmsis_dap *dap);
+
 #define MAX_USB_IDS 8
 /* vid = pid = 0 marks the end of the list */
 static uint16_t cmsis_dap_vid[MAX_USB_IDS + 1] = { 0 };
@@ -309,6 +316,9 @@ static int cmsis_dap_open(void)
 	dap->backend = backend;
 
 	cmsis_dap_handle = dap;
+	wlink_armversion(dap);
+	if (wch_arm_chip)
+		armflashprotect(protect_stat);
 
 	return ERROR_OK;
 }
@@ -2074,6 +2084,24 @@ COMMAND_HANDLER(cmsis_dap_handle_backend_command)
 	return ERROR_OK;
 }
 
+COMMAND_HANDLER(chip_id)
+{
+	armchipid(CMD_ARGV[0]);
+	return ERROR_OK;
+}
+
+COMMAND_HANDLER(flash_protect)
+{
+	if (CMD_ARGV[0] != NULL) {
+		if (strcmp(CMD_ARGV[0], "on") == 0)
+			protect_stat = 3;
+		else if (strcmp(CMD_ARGV[0], "off") == 0)
+			protect_stat = 2;
+	} else
+		LOG_ERROR("The protect arg is empty");
+	return ERROR_OK;
+}
+
 static const struct command_registration cmsis_dap_subcommand_handlers[] = {
 	{
 		.name = "info",
@@ -2114,6 +2142,20 @@ static const struct command_registration cmsis_dap_command_handlers[] = {
 		.mode = COMMAND_CONFIG,
 		.help = "set the communication backend to use (USB bulk or HID).",
 		.usage = "(auto | usb_bulk | hid)",
+	},
+	{
+		.name = "chip_id",
+		.handler = chip_id,
+		.mode = COMMAND_CONFIG,
+		.help = "",
+		.usage = "[count]",
+	},
+	{
+		.name = "flash_protect",
+		.handler = flash_protect,
+		.mode = COMMAND_CONFIG,
+		.help = "",
+		.usage = "[count]",
 	},
 #if BUILD_CMSIS_DAP_USB
 	{
