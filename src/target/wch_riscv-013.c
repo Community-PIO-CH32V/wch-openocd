@@ -1155,6 +1155,10 @@ static int register_read_direct(struct target *target, uint64_t *value, uint32_t
 	if (dm013_select_target(target) != ERROR_OK)
 		return ERROR_FAIL;
 
+	/* WCH v2.13: a read of a0 first */
+	uint64_t a0_value;
+	register_read_abstract(target, &a0_value, GDB_REGNO_A0,
+			register_size(target, number));
 	int result = register_read_abstract(target, value, number,
 			register_size(target, number));
 
@@ -1212,6 +1216,8 @@ static int register_read_direct(struct target *target, uint64_t *value, uint32_t
 
 		/* Execute program. */
 		result = riscv_program_exec(&program, target);
+		register_write_abstract(target, GDB_REGNO_A0, a0_value,
+				register_size(target, number));
 		/* Don't message on error. Probably the register doesn't exist. */
 
 		if (use_scratch) {
@@ -3669,6 +3675,18 @@ static int riscv013_halt_go(struct target *target)
 	dmcontrol = set_dmcontrol_hartsel(dmcontrol, dm->current_hartid);
 	dmi_write(target, DM_DMCONTROL, dmcontrol);
 	uint32_t dmstatus;
+	/* WCH v2.13: CH32H41x V3F */
+	if (riscvchip == 0xc6 && dm->current_hartid == 0 && ((uint16_t)chip_type & 0xf0) == 0) {
+		for (int i = 0; i < 100; i++) {
+			for (int j = 0; j < 5; j++) {
+				dmi_write(target, DM_DMCONTROL, DM_DMCONTROL_DMACTIVE);
+				dmi_write(target, DM_DMCONTROL, dmcontrol);
+			}
+			dmi_read(target, &dmstatus, DM_DMSTATUS);
+			if (dmstatus & (DM_DMSTATUS_ALLHALTED | DM_DMSTATUS_ANYHALTED))
+				break;
+		}
+	}
 	for (size_t i = 0; i < 256; ++i) {
 		if (dmstatus_read(target, &dmstatus, true) != ERROR_OK)
 			return ERROR_FAIL;
