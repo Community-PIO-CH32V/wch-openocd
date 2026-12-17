@@ -81,7 +81,7 @@ FLASH_BANK_COMMAND_HANDLER(ch32vx_flash_bank_command)
 static int ch32x_protect(struct flash_bank *bank, int set, int first, int last)
 {
 
-	if ((riscvchip == 1) || (riscvchip == 5) || (riscvchip == 6) || (riscvchip == 9)  || (riscvchip == 0x4e)|| (riscvchip ==0x0c)||(riscvchip==0x0e)||(riscvchip==0x46)||(riscvchip==0x86)||(riscvchip==0x8e))
+	if ((riscvchip == 1) || (riscvchip == 5) || (riscvchip == 6) || (riscvchip == 9)  || (riscvchip == 0x4e)|| (riscvchip ==0x0c)||(riscvchip==0x0e)||(riscvchip==0x46)||(riscvchip==0x86)||(riscvchip==0x8e)||(riscvchip==0xce)||(riscvchip==0xc6)||(riscvchip==0x8b)||(riscvchip==0xcb)||(riscvchip==0xa6)||(riscvchip==0xe6)||(riscvchip==0xab))
 	{
 		int retval = wlink_flash_protect(set);
 		if (retval == ERROR_OK)
@@ -110,7 +110,7 @@ static int ch32vx_erase(struct flash_bank *bank, int first, int last)
 
 	if( (pageerase)||(writeloop!=0))
 		return ERROR_OK;
-	if ((riscvchip == 5) || (riscvchip == 6) || (riscvchip == 9)||  (riscvchip == 0x4e)|| (riscvchip == 0x0c)||(riscvchip==0x0e)||(riscvchip==0x46)||(riscvchip==0x0f)||(riscvchip==0x86)||(riscvchip==0x8e))
+	if ((riscvchip == 5) || (riscvchip == 6) || (riscvchip == 9)||  (riscvchip == 0x4e)|| (riscvchip == 0x0c)||(riscvchip==0x0e)||(riscvchip==0x46)||(riscvchip==0x0f)||(riscvchip==0x86)||(riscvchip==0x8e)||(riscvchip==0xc6)||(riscvchip==0xce)||(riscvchip==0x8b)||(riscvchip==0xcb)||(riscvchip==0xa6)||(riscvchip==0xe6)||(riscvchip==0xab))
 	{
 		int retval = wlnik_protect_check();
 		if (retval == 4)
@@ -123,7 +123,8 @@ static int ch32vx_erase(struct flash_bank *bank, int first, int last)
 		return ERROR_OK;
 
 	int ret = wlink_erase();
-	target_halt(bank->target);
+	if (riscvchip != 0xc6)
+		target_halt(bank->target);
 	
 	if (ret)
 		return ERROR_OK;
@@ -136,9 +137,12 @@ static int ch32vx_erase(struct flash_bank *bank, int first, int last)
 static int ch32vx_write(struct flash_bank *bank, const uint8_t *buffer,
 						uint32_t offset, uint32_t count)
 {
-	 wlink_chip();
+	if(writeloop)
+		wlink_clean();
+	if (riscvchip != 0xc6)
+		wlink_chip();
 	struct target *target = bank->target;
-	if (((riscvchip == 5) || (riscvchip == 6) || (riscvchip == 9)|| (riscvchip == 0x4e)|| (riscvchip == 0x0c)||(riscvchip==0x0e)||(riscvchip==0x46)||(riscvchip==0x0f)) && (writeloop==0)||(riscvchip==0x86)||(riscvchip==0x8e))
+	if (((riscvchip == 5) || (riscvchip == 6) || (riscvchip == 9)|| (riscvchip == 0x4e)|| (riscvchip == 0x0c)||(riscvchip==0x0e)||(riscvchip==0x46)||(riscvchip==0x0f)) && (writeloop==0)||(riscvchip==0x86)||(riscvchip==0x8e)||(riscvchip==0xc6)||(riscvchip==0xce)||(riscvchip==0x8b)||(riscvchip==0xcb)||(riscvchip==0xa6)||(riscvchip==0xe6)||(riscvchip==0xab))
 	{
 		int retval = wlnik_protect_check();
 		if (retval == 4)
@@ -150,8 +154,6 @@ static int ch32vx_write(struct flash_bank *bank, const uint8_t *buffer,
 	if (noloadflag)
 		return ERROR_OK;
 	
-	if(writeloop)
-		wlink_clean();
 	int ret = 0;
 	int mod = offset % 256;
 	if (mod)
@@ -171,13 +173,15 @@ static int ch32vx_write(struct flash_bank *bank, const uint8_t *buffer,
 	}
 	else
 	{
-		target_halt(target);
+		if (riscvchip != 0xc6)
+			target_halt(target);
 		ret = wlink_write(buffer, offset, count);
 	}
 
 	// wlink_quitreset();
 	//  target_halt(target);
-	wlink_chip_reset();
+	if (riscvchip != 0xc6)
+		wlink_chip_reset();
 		
 	writeloop++;
 	return ret;
@@ -185,7 +189,7 @@ static int ch32vx_write(struct flash_bank *bank, const uint8_t *buffer,
 
 static int ch32vx_get_device_id(struct flash_bank *bank, uint32_t *device_id)
 {
-	if ((riscvchip != 0x02) && (riscvchip != 0x03)&& (riscvchip != 0x07)&& (riscvchip != 0x0b)&&(riscvchip != 0x0f)&&(riscvchip != 0x4b)&&(riscvchip != 0x8e))
+	if ((riscvchip != 0x02) && (riscvchip != 0x03)&& (riscvchip != 0x07)&& (riscvchip != 0x0b)&&(riscvchip != 0x0f)&&(riscvchip != 0x4b)&&(riscvchip != 0x8e)&&(riscvchip != 0x8b)&&(riscvchip != 0xcb)&&(riscvchip != 0xab))
 	{	
 		struct target *target = bank->target;
 		int retval = target_read_u32(target, 0x1ffff7e8, device_id);
@@ -206,6 +210,11 @@ static int ch32vx_get_flash_size(struct flash_bank *bank, uint32_t *flash_size_i
 		return ERROR_OK;
 
 
+	}
+	if(riscvchip == 0xc6)
+	{
+		*flash_size_in_kb = 900;
+		return ERROR_OK;
 	}
 	if ((riscvchip == 0x02) || (riscvchip == 0x03) || (riscvchip == 0x07)|| (riscvchip == 0x0b))
 	{
@@ -247,9 +256,14 @@ static int ch32vx_get_flash_size(struct flash_bank *bank, uint32_t *flash_size_i
 	}
 	if(riscvchip == 0x4b)
 	{
-			*flash_size_in_kb = 448;
+			*flash_size_in_kb = 480;
 		return ERROR_OK;
 
+	}
+	if(riscvchip == 0xce)
+	{
+		*flash_size_in_kb = 256;
+		return ERROR_OK;
 	}
 	if(riscvchip == 0x8e)
 	{
@@ -281,6 +295,19 @@ static int ch32vx_get_flash_size(struct flash_bank *bank, uint32_t *flash_size_i
 		return ERROR_OK;
 
 	}
+	if((riscvchip == 0x8b) || (riscvchip == 0xcb))
+	{
+		*flash_size_in_kb = 240;
+		return ERROR_OK;
+	}
+	if(riscvchip == 0xab)
+	{
+		if(chip_type & 1)
+			*flash_size_in_kb = 960;
+		else
+			*flash_size_in_kb = 448;
+		return ERROR_OK;
+	}
 	int retval = target_read_u16(target, 0x1ffff7e0, &flashsize);
 	*flash_size_in_kb=flashsize;
 	if (retval != ERROR_OK)
@@ -291,7 +318,7 @@ static int ch32vx_get_flash_size(struct flash_bank *bank, uint32_t *flash_size_i
 static int ch32vx_probe(struct flash_bank *bank)
 {
 	struct ch32vx_flash_bank *ch32vx_info = bank->driver_priv;
-	uint16_t delfault_max_flash_size = 512;
+	uint16_t delfault_max_flash_size = 2000;
 	uint32_t flash_size_in_kb;
 	uint32_t device_id = 0;
 	uint32_t rom = 0;
@@ -317,7 +344,7 @@ static int ch32vx_probe(struct flash_bank *bank)
 		LOG_INFO("flash size = %dkbytes", flash_size_in_kb);
 	else
 		flash_size_in_kb = delfault_max_flash_size;
-	if ((riscvchip == 0x05) || (riscvchip == 0x06)|| (riscvchip == 0x86))
+	if ((riscvchip == 0x05) || (riscvchip == 0x06)|| (riscvchip == 0x86)|| (riscvchip == 0xa6))
 	{
 		wlink_getromram(&rom, &ram);
 		if ((rom != 0) && (ram != 0))
