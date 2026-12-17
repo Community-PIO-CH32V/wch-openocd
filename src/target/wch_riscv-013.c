@@ -2079,11 +2079,26 @@ static int init_target(struct command_context *cmd_ctx,
 	return ERROR_OK;
 }
 
+/* WCH v2.13: CH32H41x V5F session state (common symbols in WCH's build) */
+bool V5F;
+uint64_t v5fspc;
+bool firstb;
+
 static int assert_reset(struct target *target)
 {
 	RISCV013_INFO(info);
 
-	target->reset_halt=1;
+	if (info->index != 1)
+		target->reset_halt=1;
+	if (V5F) {
+		if (info->index == 0)
+			target->reset_halt = 1;
+		else
+			target->reset_halt = 1;
+	}
+	if (V5F && !v5fspc)
+		read_memory(target, 0xe000e724, 4, 1, (uint8_t *)&v5fspc, 4);
+	firstb = 0;
 
 	uint32_t control_base = set_field(0, DM_DMCONTROL_DMACTIVE, 1);
 
@@ -2115,7 +2130,19 @@ static int assert_reset(struct target *target)
 				target->reset_halt ? 1 : 0);
 		control = set_field(control, DM_DMCONTROL_NDMRESET, 1);
 		dmi_write(target, DM_DMCONTROL, control);
-	
+		if (riscvchip == 0xc6 && !V5F && ((uint16_t)chip_type & 0xf0) == 0) {
+			uint32_t dmstatus;
+			for (int i = 0; i < 100; i++) {
+				for (int j = 0; j < 5; j++) {
+					dmi_write(target, DM_DMCONTROL, DM_DMCONTROL_DMACTIVE);
+					dmi_write(target, DM_DMCONTROL, DM_DMCONTROL_DMACTIVE | DM_DMCONTROL_HALTREQ);
+				}
+				usleep(100000);
+				dmi_read(target, &dmstatus, DM_DMSTATUS);
+				if (dmstatus & (DM_DMSTATUS_ALLHALTED | DM_DMSTATUS_ANYHALTED))
+					break;
+			}
+		}
 	}
 
 	target->state = TARGET_RESET;
@@ -2128,6 +2155,8 @@ static int assert_reset(struct target *target)
 	 * involves SRST being toggled. So clear our cache which may be out of
 	 * date. */
 	riscv013_invalidate_cached_debug_buffer(target);
+	if (info->index == 1 && V5F)
+		register_write_direct(target, GDB_REGNO_DPC, v5fspc);
 
 	return ERROR_OK;
 }
@@ -2135,14 +2164,20 @@ static int assert_reset(struct target *target)
 static int deassert_reset(struct target *target)
 {
 	RISCV013_INFO(info);
-	target->reset_halt=1;
+	if (info->index != 1)
+		target->reset_halt=1;
+	if (V5F) {
+		if (info->index == 0)
+			target->reset_halt = 1;
+		else
+			target->reset_halt = 1;
+	}
 	
 	/* Clear the reset, but make sure haltreq is still set */
 	uint32_t control = 0;
 	control = set_field(control, DM_DMCONTROL_HALTREQ, target->reset_halt ? 1 : 0);
 	control = set_field(control, DM_DMCONTROL_DMACTIVE, 1);
 	dmi_write(target, DM_DMCONTROL, set_dmcontrol_hartsel(control, info->index));
-	usleep(10000);
 	uint32_t dmstatus;
 	int dmi_busy_delay = info->dmi_busy_delay;
 	time_t start = time(NULL);
@@ -2188,6 +2223,23 @@ static int deassert_reset(struct target *target)
 		if (!target->rtos)
 			break;
 	}
+	usleep(300000);
+	/* WCH v2.13: CH32H41x V3F */
+	if (riscvchip == 0xc6 && !V5F && ((uint16_t)chip_type & 0xf0) == 0) {
+		uint32_t status;
+		for (int i = 0; i < 100; i++) {
+			for (int j = 0; j < 5; j++) {
+				dmi_write(target, DM_DMCONTROL, DM_DMCONTROL_DMACTIVE);
+				dmi_write(target, DM_DMCONTROL, DM_DMCONTROL_DMACTIVE | DM_DMCONTROL_HALTREQ);
+			}
+			usleep(10000);
+			dmi_read(target, &status, DM_DMSTATUS);
+			if (status & (DM_DMSTATUS_ALLHALTED | DM_DMSTATUS_ANYHALTED))
+				break;
+		}
+	}
+	if (info->index == 1 && V5F)
+		register_write_direct(target, GDB_REGNO_DPC, v5fspc);
 	info->dmi_busy_delay = dmi_busy_delay;
 	uint64_t tmpDcsr;
 	int res = register_read_direct(target, &tmpDcsr, GDB_REGNO_DCSR);
@@ -2199,6 +2251,7 @@ static int deassert_reset(struct target *target)
 		//enable ebreak in m&u mode
 		tmpDcsr = set_field(tmpDcsr, CSR_DCSR_EBREAKM, 1);
 		tmpDcsr = set_field(tmpDcsr, CSR_DCSR_EBREAKU, 1);		
+		tmpDcsr = set_field(tmpDcsr, CSR_DCSR_STOPTIME, 1);
 		res = register_write_direct(target, GDB_REGNO_DCSR, tmpDcsr);
 		register_read_direct(target, &tmpDcsr, GDB_REGNO_DCSR);
 		if(res == ERROR_OK){			
@@ -4286,6 +4339,16 @@ static int riscv013_step_or_resume_current_hart(struct target *target,
 	dmcontrol = set_field(dmcontrol, DM_DMCONTROL_RESUMEREQ, 0);
 
 	uint32_t dmstatus;
+	/* WCH v2.13: CH32H41x V3F, single step */
+	if (riscvchip == 0xc6 && target->coreid == 0 && step && ((uint16_t)chip_type & 0xf0) == 0) {
+		for (int i = 0; i < 100; i++) {
+			dmi_write(target, DM_DMCONTROL, DM_DMCONTROL_DMACTIVE);
+			dmi_write(target, DM_DMCONTROL, DM_DMCONTROL_DMACTIVE | DM_DMCONTROL_HALTREQ);
+			dmi_read(target, &dmstatus, DM_DMSTATUS);
+			if (dmstatus & (DM_DMSTATUS_ALLHALTED | DM_DMSTATUS_ANYHALTED))
+				break;
+		}
+	}
 	
 	for (size_t i = 0; i < 256; ++i) {
 		usleep(10);
