@@ -1370,10 +1370,13 @@ void wlink_softreset(void){
 }
 
 
+void wlink_endprocess(void);
 void wlink_clean(void){
 	unsigned char txbuf[10];
-	unsigned char rxbuf[10];
-	unsigned long len = 4;
+	unsigned char rxbuf[20];
+	unsigned long len;
+	wlink_endprocess();
+	len = 4;
 	txbuf[0] = 0x81;
 	txbuf[1] = 0x0d;
 	txbuf[2] = 0x01;
@@ -1381,8 +1384,20 @@ void wlink_clean(void){
 	pWriteData(0, 1, txbuf, &len);
 	len = 7;
 	pReadData(0, 1, rxbuf, &len);
+	if((riscvchip==0x4e)||(riscvchip==0x0f)||(riscvchip==0x4b)||(riscvchip==0xc6)||(riscvchip==0x8b)||(riscvchip==0xcb)||(riscvchip==0xa6)||(riscvchip==0xe6)||(riscvchip==0xab)){
+		txbuf[0] = 0x81;
+		txbuf[1] = 0x0d;
+		txbuf[2] = 0x02;
+		txbuf[3] = 0xee;
+		txbuf[4] = 0x02;
+		len=5;
+		pWriteData(0, 1, txbuf, &len);
+		len=4;
+		pReadData(0, 1, rxbuf, &len);
+	}
 	txbuf[1] = 0x0c;
 	txbuf[2] = 0x02;
+	txbuf[3] = riscvchip;
 	txbuf[4] = 0x01;
 	len=5;
 	pWriteData(0, 1, txbuf, &len);
@@ -1395,6 +1410,29 @@ void wlink_clean(void){
 	pWriteData(0, 1, txbuf, &len);
 	len = 8;
 	pReadData(0, 1, rxbuf, &len);	
+	if((riscvchip==0x4e)||(riscvchip==0x0f)||(riscvchip==0x4b)||(riscvchip==0xc6)||(riscvchip==0x8b)||(riscvchip==0xcb)||(riscvchip==0xa6)||(riscvchip==0xe6)||(riscvchip==0xab)){
+		txbuf[0] = 0x81;
+		txbuf[1] = 0x11;
+		txbuf[2] = 0x01;
+		txbuf[3] = riscvchip;
+		len=4;
+		pWriteData(0, 1, txbuf, &len);
+		len=20;
+		pReadData(0, 1, rxbuf, &len);
+		if(entwowires){
+			txbuf[0] = 0x81;
+			txbuf[1] = 0x0d;
+			txbuf[2] = 0x02;
+			txbuf[3] = 0xee;
+			txbuf[4] = 0x02;
+			if(entwowires)
+				txbuf[4] = 0x03;
+			len=5;
+			pWriteData(0, 1, txbuf, &len);
+			len=4;
+			pReadData(0, 1, rxbuf, &len);
+		}
+	}
 	txbuf[1]=0x0c;
 	txbuf[2]=0x02;
 	txbuf[3]=riscvchip;
@@ -1694,17 +1732,52 @@ void wlink_endprocess(void)
 void wlink_chip(void)
 {
 
-	unsigned char txbuf[4];
+	unsigned char txbuf[20];
 	unsigned char rxbuf[20];
 	unsigned long len = 4;
-	txbuf[0] = 0x81;
-	txbuf[1] = 0x0d;
-	txbuf[2] = 0x01;
-	txbuf[3] = 0x02;
-	len = 4;
-	pWriteData(0, 1, txbuf, &len);
-	len = 8;
-	pReadData(0, 1, rxbuf, &len);
+	if(riscvchip!=0xcb){
+		txbuf[0] = 0x81;
+		txbuf[1] = 0x0d;
+		txbuf[2] = 0x01;
+		txbuf[3] = 0x02;
+		len = 4;
+		pWriteData(0, 1, txbuf, &len);
+		len = 8;
+		pReadData(0, 1, rxbuf, &len);
+	}else{
+		txbuf[0] = 0x81;
+		txbuf[1] = 0x0d;
+		txbuf[2] = 0x01;
+		txbuf[3] = 0x01;
+		len = 4;
+		pWriteData(0, 1, txbuf, &len);
+		len = 8;
+		pReadData(0, 1, rxbuf, &len);
+		txbuf[0] = 0x81;
+		txbuf[1] = 0x0d;
+		txbuf[2] = 0x02;
+		txbuf[3] = 0xee;
+		txbuf[4] = 0x02;
+		len=5;
+		pWriteData(0, 1, txbuf, &len);
+		len=4;
+		pReadData(0, 1, rxbuf, &len);
+		txbuf[1] = 0x0c;
+		txbuf[2] = 0x02;
+		txbuf[3] = 0xcb;
+		txbuf[4] = 0x01;
+		len=5;
+		pWriteData(0, 1, txbuf, &len);
+		len = 4;
+		pReadData(0, 1, rxbuf, &len);
+		txbuf[1] = 0x0d;
+		txbuf[2] = 0x01;
+		txbuf[3] = 0x02;
+		len = 4;
+		pWriteData(0, 1, txbuf, &len);
+		len = 8;
+		pReadData(0, 1, rxbuf, &len);
+	}
 }
 
 
@@ -2475,7 +2548,21 @@ int wlink_speed(int speed ){
 int wlink_speed_div(int speed, int *khz)
 {
 	*khz = speed;
-
+	switch (speed) {
+	case 6000:
+		sp = 1;
+		break;
+	case 4000:
+		sp = 2;
+		break;
+	case 400:
+		sp = 3;
+		break;
+	default:
+		LOG_WARNING("unknow speed config");
+		sp = 1;
+		break;
+	}
 	return ERROR_OK;
 }
 static int wlink_khz(int khz, int *speed)
