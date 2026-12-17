@@ -1688,6 +1688,7 @@ void wlink_endprocess(void)
 	pWriteData(0, 1, txbuf, &len);
 	len = 4;
 	pReadData(0, 1, rxbuf, &len);
+	usleep(500000);
 }
 void wlink_chip(void)
 {
@@ -2351,7 +2352,7 @@ error_wlink:
 
 void wlink_disabledebug(void)
 {
-	if ((riscvchip == 0x02) || (riscvchip == 0x03) || (riscvchip == 0x07)|| (chip_type== 0x92000000))
+	if ((riscvchip == 0x02) || (riscvchip == 0x03) || (riscvchip == 0x07) || (riscvchip == 0x8b) || (riscvchip == 0xab) || (chip_type== 0x92000000))
 	{
 		unsigned char txbuf[4];
 		unsigned char rxbuf[4];

@@ -72,6 +72,7 @@ static void write_memory_sba_simple(struct target *target, target_addr_t addr, u
 static void read_memory_sba_simple(struct target *target, target_addr_t addr,
 		uint32_t *rd_buf, uint32_t read_size, uint32_t sbcs);
 extern unsigned char riscvchip;
+extern unsigned int chip_type;
 /**
  * Since almost everything can be accomplish by scanning the dbus register, all
  * functions here assume dbus is already selected. The exception are functions
@@ -373,6 +374,8 @@ static int dmi_op_timeout(struct target *target, uint32_t *data_in,
 		}else{
 			transfer(0, (unsigned char	)address, data_out, (unsigned char	)dmi_op, &address_in, &recvData,&recvOP);
 		}
+		if (riscvchip == 0xc6)
+			return ERROR_OK;
 		status = recvOP;
 		if (status == DMI_STATUS_BUSY) {
 			if (dmi_busy_encountered)
@@ -1047,11 +1050,13 @@ static bool has_sufficient_progbuf(struct target *target, unsigned size)
 {
 	LOG_TARGET_DEBUG(target, "%s <- 0x%" PRIx64, gdb_regno_name(number), value);
 
-	int result = register_write_abstract(target, number, value,
-			register_size(target, number));
-	if (result == ERROR_OK || !has_sufficient_progbuf(target, 2) ||
-			!riscv_is_halted(target))
-		return result;
+	if (number != 0xc62 && number != 0xc61) {
+		int result = register_write_abstract(target, number, value,
+				register_size(target, number));
+		if (result == ERROR_OK || !has_sufficient_progbuf(target, 2) ||
+				!riscv_is_halted(target))
+			return result;
+	}
 
 	struct riscv_program program;
 	riscv_program_init(&program, target);
@@ -1359,6 +1364,8 @@ static int examine(struct target *target)
 		hartsel >>= 1;
 	}
 	LOG_DEBUG("hartsellen=%d", info->hartsellen);
+	if (riscvchip == 0xc6)
+		info->hartsellen = 2;
 
 	uint32_t hartinfo;
 	if (dmi_read(target, &hartinfo, DM_HARTINFO) != ERROR_OK)
@@ -3742,7 +3749,7 @@ static bool riscv013_is_halted(struct target *target)
 		LOG_TARGET_ERROR(target, "Hart doesn't exist.");
 	
 	if (get_field(dmstatus, DM_DMSTATUS_ANYHAVERESET)) {
-		LOG_TARGET_INFO(target, "Hart unexpectedly reset!");
+		LOG_TARGET_DEBUG(target, "Hart unexpectedly reset!");
 		/* TODO: Can we make this more obvious to eg. a gdb user? */
 		uint32_t dmcontrol = DM_DMCONTROL_DMACTIVE |
 			DM_DMCONTROL_ACKHAVERESET;
@@ -4214,12 +4221,15 @@ static int riscv013_on_step_or_resume(struct target *target, bool step)
 {
 	if (maybe_execute_fence_i(target) != ERROR_OK)
 		return ERROR_FAIL;
-	 dmi_write(target,WCH_DMOD,0);
+	if (riscvchip != 0xc6)
+		dmi_write(target,WCH_DMOD,0);
 	/* We want to twiddle some bits in the debug CSR so debugging works. */
 	riscv_reg_t dcsr;
 	int result = register_read_direct(target, &dcsr, GDB_REGNO_DCSR);
 	if (result != ERROR_OK)
 		return result;
+	if (riscvchip == 0xc6 && target->coreid == 0 && ((uint16_t)chip_type & 0xf0) == 0)
+		return ERROR_OK;
 	dcsr = set_field(dcsr, CSR_DCSR_STEP, step);
 	dcsr = set_field(dcsr, CSR_DCSR_EBREAKM, riscv_ebreakm);
 	dcsr = set_field(dcsr, CSR_DCSR_EBREAKS, riscv_ebreaks);

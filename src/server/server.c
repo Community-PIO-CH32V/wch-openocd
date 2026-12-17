@@ -64,6 +64,9 @@ static int polling_period = 100;
 /* address by name on which to listen for incoming TCP/IP connections */
 static char *bindto_name;
 
+/* WCH v2.13: written by add_connection only (a common symbol in WCH's build) */
+char startcore1;
+
 static int add_connection(struct service *service, struct command_context *cmd_ctx)
 {
 	socklen_t address_size;
@@ -99,6 +102,9 @@ static int add_connection(struct service *service, struct command_context *cmd_c
 			sizeof(int));			/* length of option value */
 
 		LOG_INFO("accepting '%s' connection on tcp/%s", service->name, service->port);
+		/* WCH v2.13: compares the port string's pointer with 3334, never true */
+		if (service->port == (char *)3334)
+			startcore1 = 1;
 		retval = service->new_connection(c);
 		if (retval != ERROR_OK) {
 			close_socket(c->fd);
