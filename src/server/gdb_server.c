@@ -412,11 +412,11 @@ static void gdb_log_outgoing_packet(struct connection *connection, char *packet_
 
 	if (find_nonprint_char(packet_buf, packet_len)){
 		
-		LOG_TARGET_DEBUG(target, "sending packet: $<binary-data-%u-bytes>#%2.2x",
+		LOG_INFO("sending packet: $<binary-data-%u-bytes>#%2.2x",
 			packet_len, checksum);
 			}
 	else
-		LOG_TARGET_DEBUG(target, "sending packet: $%.*s#%2.2x", packet_len, packet_buf,
+		LOG_INFO("sending packet: $%.*s#%2.2x", packet_len, packet_buf,
 			checksum);
 }
 
@@ -3702,6 +3702,10 @@ static int gdb_input_inner(struct connection *connection)
 						gdb_con->attached = false;
 						break;
 					}
+					if (strncmp(target->type->name, "cortex_m", 8) == 0)
+						target_resume(target, 1, 0, 0, 0);
+					if (strncmp(target->type->name, "wch_riscv", 9) == 0)
+						wlink_quitreset();
 					gdb_put_packet(connection, "OK", 2);
 					return ERROR_SERVER_REMOTE_CLOSED;
 				case '!':
