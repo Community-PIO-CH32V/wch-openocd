@@ -2445,7 +2445,7 @@ int wlink_init(void)
 		}
 		LOG_INFO("%s version %d.%d ", wlink_name, rxbuf[3], rxbuf[4]);
 	
-		if((riscvchip==0x4e)||(riscvchip==0x0f)||(riscvchip==0x4b)){
+		if((riscvchip==0x4e)||(riscvchip==0x0f)||(riscvchip==0x4b)||(riscvchip==0xc6)||(riscvchip==0x8b)||(riscvchip==0xcb)||(riscvchip==0xa6)||(riscvchip==0xe6)||(riscvchip==0xab)){
 			txbuf[0] = 0x81;
 			txbuf[1] = 0x0d;
 			txbuf[2] = 0x02;
@@ -2460,7 +2460,7 @@ int wlink_init(void)
 		txbuf[1] = 0x0c;
 		txbuf[2] = 0x02;
 		txbuf[3] = 0x01;
-		if((riscvchip==0x4e)||(riscvchip==0x0f)||(riscvchip==0x4b)||(riscvchip==0x0b)||iocontrol)
+		if((riscvchip==0x4e)||(riscvchip==0x0f)||(riscvchip==0x4b)||(riscvchip==0x0b)||(riscvchip==0xc6)||(riscvchip==0x8b)||(riscvchip==0xa6)||(riscvchip==0xcb)||(riscvchip==0xe6)||(riscvchip==0xab)||iocontrol)
 				txbuf[3] = riscvchip;
 		txbuf[4] = sp;
 		if(dbgtool)
@@ -2489,11 +2489,19 @@ int wlink_init(void)
 			goto error_wlink;
 		}
 		chip_type = (((unsigned int)rxbuf[4]) << 24) + (((unsigned int)rxbuf[5]) << 16) + (((unsigned int)rxbuf[6]) << 8) + (((unsigned int)rxbuf[7]));
-		chip_type = chip_type & 0xffffff0f;
-		if((chip_type==0x30520508)   ||  (chip_type == 0x305b0508)||  (chip_type == 0x30740508)||  (chip_type == 0x30720508) ||  (chip_type == 0x73550000))
+		if (wlink549) {
+			if (rxbuf[3] == 0x05)
+				LOG_ERROR(" The Chip type  does not match");
+			if (rxbuf[3] == 0x06 && rxbuf[4] == 0x31)
+				LOG_ERROR(" The Chip type  does not match");
+		}
+		if (riscvchip != 0xc6)
+			chip_type = chip_type & 0xffffff0f;
+		if((chip_type==0x30520508)   ||  (chip_type == 0x305b0508)||  (chip_type == 0x30740508)||  (chip_type == 0x30720508) ||  (chip_type == 0x73550000)||  (chip_type == 0x41700000))
 			pageerase=true;	
 		tmpchip = rxbuf[3];
-		if((riscvchip==0x4e)||(riscvchip==0x0f)){
+		/* WCH v2.13: always false, this block is dead code */
+		if((riscvchip==0xcb)&&((riscvchip==0x4e)||(riscvchip==0x0f)||(riscvchip==0xc6))){
 			if((riscvchip==0x0f)){
 
 			txbuf[0] = 0x81;
@@ -2519,7 +2527,7 @@ int wlink_init(void)
 			len=20;
 			pReadData(0, 1, rxbuf, &len);
           if(entwowires){
-			if((riscvchip==0x0f) ||(riscvchip==0x4b)||(chip_type==0x00500600)   ||  (chip_type == 0x00600600)||  (chip_type == 0x00610600)||  (chip_type == 0x00700800) ||  (chip_type == 0x00710600)||(chip_type == 0x00720600))
+			if((riscvchip==0x0f) ||(riscvchip==0x4b)||(chip_type==0x00500600)   ||  (chip_type == 0x00600600)||  (chip_type == 0x00610600)||  (chip_type == 0x00700800) ||  (chip_type == 0x00710600)||(chip_type == 0x00720600)||(riscvchip==0xc6)||(riscvchip==0xa6)||(riscvchip==0xe6)||(riscvchip==0xcb))
 			   {
 				txbuf[0] = 0x81;
 				txbuf[1] = 0x0d;
@@ -2685,6 +2693,13 @@ int wlink_init(void)
 			pagesize = 256;
 			break;
 		}
+		case 0xce:
+		{
+			riscvchip = 0xce;
+			chipiaddr = 0x08000000;
+			pagesize = 256;
+			break;
+		}
 		case 0X46:
 		{
 			riscvchip = 0x46;
@@ -2737,6 +2752,48 @@ int wlink_init(void)
 			riscvchip = 0x8e;
 			chipiaddr = 0x08000000;
 			pagesize = 128;
+			break;
+		}
+		case 0xc6:
+		{
+			riscvchip = 0xc6;
+			chipiaddr = 0x08000000;
+			pagesize = 256;
+			break;
+		}
+		case 0x8b:
+		{
+			riscvchip = 0x8b;
+			chipiaddr = 0x00000000;
+			pagesize = 256;
+			break;
+		}
+		case 0xcb:
+		{
+			riscvchip = 0xcb;
+			chipiaddr = 0x00000000;
+			pagesize = 256;
+			break;
+		}
+		case 0xa6:
+		{
+			riscvchip = 0xa6;
+			chipiaddr = 0x08000000;
+			pagesize = 256;
+			break;
+		}
+		case 0xe6:
+		{
+			riscvchip = 0xe6;
+			chipiaddr = 0x08000000;
+			pagesize = 256;
+			break;
+		}
+		case 0xab:
+		{
+			riscvchip = 0xab;
+			chipiaddr = 0x00000000;
+			pagesize = 256;
 			break;
 		}
 		default:
