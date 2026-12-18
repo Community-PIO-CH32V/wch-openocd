@@ -10,7 +10,8 @@
 #   JOBS         parallel make jobs (default: number of CPUs)
 #
 # libusb and hidapi are built from source and linked statically, so the
-# package contains a single self-contained executable. Windows builds are
+# package contains a single self-contained executable that only needs
+# libraries every OS install has (checked at the end). Windows builds are
 # 32-bit like WCH's own: wlinke.c talks to the WCH-Link through WCH's
 # WCHLinkDLL.DLL, which only exists as a 32-bit DLL (installed with the
 # WCH-Link driver, not part of this package).
@@ -29,6 +30,7 @@ LIBUSB_VER=1.0.27
 HIDAPI_VER=0.10.1
 
 HOST_ARGS=()
+LIBUSB_ARGS=()
 EXE=openocd
 LDFLAGS_EXTRA=""
 case "$TARGET" in
@@ -39,7 +41,6 @@ case "$TARGET" in
   windows-x86)
     SYSTEM='"windows_x86", "windows_amd64"'
     HOST_ARGS=(--host=i686-w64-mingw32)
-    LIBUSB_ARGS=()
     EXE=openocd.exe
     LDFLAGS_EXTRA="-static -static-libgcc"
     ;;
@@ -49,7 +50,6 @@ case "$TARGET" in
     export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-11.0}
     export CC="clang -arch $ARCH"
     [ "$(uname -m)" != "$ARCH" ] && HOST_ARGS=(--host=$ARCH-apple-darwin)
-    LIBUSB_ARGS=()
     ;;
   *) echo "unknown target $TARGET" >&2; exit 1 ;;
 esac
@@ -62,7 +62,7 @@ if [ ! -f "$DEPS/lib/libusb-1.0.a" ]; then
   fetch "https://github.com/libusb/libusb/releases/download/v$LIBUSB_VER/libusb-$LIBUSB_VER.tar.bz2" libusb.tar.bz2
   rm -rf "$WORK/libusb-$LIBUSB_VER"; tar -C "$WORK" -xjf "$WORK/libusb.tar.bz2"
   (cd "$WORK/libusb-$LIBUSB_VER" &&
-   ./configure "${HOST_ARGS[@]}" --prefix="$DEPS" --enable-static --disable-shared "${LIBUSB_ARGS[@]}" &&
+   ./configure ${HOST_ARGS[@]+"${HOST_ARGS[@]}"} --prefix="$DEPS" --enable-static --disable-shared ${LIBUSB_ARGS[@]+"${LIBUSB_ARGS[@]}"} &&
    make -j"$JOBS" && make install)
 fi
 
@@ -71,11 +71,17 @@ if ! ls "$DEPS"/lib/libhidapi*.a >/dev/null 2>&1; then
   fetch "https://github.com/libusb/hidapi/archive/refs/tags/hidapi-$HIDAPI_VER.tar.gz" hidapi.tar.gz
   rm -rf "$WORK/hidapi-hidapi-$HIDAPI_VER"; tar -C "$WORK" -xzf "$WORK/hidapi.tar.gz"
   (cd "$WORK/hidapi-hidapi-$HIDAPI_VER" && ./bootstrap &&
-   PKG_CONFIG_PATH="$DEPS/lib/pkgconfig" ./configure "${HOST_ARGS[@]}" --prefix="$DEPS" --enable-static --disable-shared &&
+   PKG_CONFIG_PATH="$DEPS/lib/pkgconfig" ./configure ${HOST_ARGS[@]+"${HOST_ARGS[@]}"} --prefix="$DEPS" --enable-static --disable-shared &&
    make -j"$JOBS" && make install)
+  # Linux: use the libusb backend instead of hidraw, so the binary does not
+  # depend on libudev.so (OpenOCD's configure would prefer hidapi-hidraw).
+  case "$TARGET" in linux-*) rm -f "$DEPS"/lib/libhidapi-hidraw.* "$DEPS"/lib/pkgconfig/hidapi-hidraw.pc ;; esac
 fi
 
 # --- OpenOCD ---
+# Adapter set as in WCH's own Linux build (CH347 is not buildable from this
+# source, ch347.c is missing from Makefile.am), plus J-Link via the internal
+# libjaylink.
 export PKG_CONFIG_PATH="$DEPS/lib/pkgconfig"
 export PKG_CONFIG_LIBDIR="$DEPS/lib/pkgconfig"
 export PKG_CONFIG="pkg-config --static"
@@ -83,10 +89,14 @@ export PKG_CONFIG="pkg-config --static"
 mkdir -p "$WORK/openocd"
 cd "$WORK/openocd"
 if [ ! -f Makefile ]; then
-  "$SRC/configure" "${HOST_ARGS[@]}" --prefix=/ \
+  "$SRC/configure" ${HOST_ARGS[@]+"${HOST_ARGS[@]}"} --prefix=/ \
     CFLAGS="$OCD_CFLAGS" LDFLAGS="$LDFLAGS_EXTRA" \
     --disable-werror --disable-doxygen-html --disable-doxygen-pdf \
-    --enable-wlinke --enable-cmsis-dap --enable-internal-jimtcl
+    --enable-wlinke --enable-cmsis-dap --enable-jlink --enable-internal-jimtcl \
+    --enable-internal-libjaylink \
+    --disable-ch347 --disable-linuxgpiod --disable-ftdi --disable-ft232r \
+    --disable-opendous --disable-osbdm --disable-ti-icdi --disable-usb-blaster \
+    --disable-usb-blaster-2 --disable-ulink --disable-vsllink
 fi
 make -j"$JOBS"
 
@@ -94,7 +104,7 @@ make -j"$JOBS"
 PKG=$WORK/package
 rm -rf "$PKG"; mkdir -p "$PKG/bin" "$PKG/contrib"
 cp src/$EXE "$PKG/bin/"
-case "$TARGET" in windows-*) i686-w64-mingw32-strip "$PKG/bin/$EXE" ;; darwin-*) strip "$PKG/bin/$EXE" ;; *) strip "$PKG/bin/$EXE" ;; esac
+case "$TARGET" in windows-*) i686-w64-mingw32-strip "$PKG/bin/$EXE" ;; *) strip "$PKG/bin/$EXE" ;; esac
 cp "$SRC"/contrib/pio/cfg/*.cfg "$PKG/bin/"
 cp -R "$SRC/tcl" "$PKG/scripts"
 cp "$SRC/contrib/60-openocd.rules" "$SRC/contrib/pio/50-wch.rules" "$PKG/contrib/"
@@ -139,7 +149,24 @@ EOF
   ;;
 esac
 
+# --- the executable must only need libraries every OS install has ---
+BIN="$PKG/bin/$EXE"
+case "$TARGET" in
+  linux-*)
+    LIBS=$(objdump -p "$BIN" | awk '/NEEDED/{print $2}')
+    ALLOWED='^(libc\.so\.6|libpthread\.so\.0|libdl\.so\.2|librt\.so\.1|libm\.so\.6|libutil\.so\.1|ld-linux-x86-64\.so\.2)$' ;;
+  windows-*)
+    LIBS=$(i686-w64-mingw32-objdump -p "$BIN" | awk '/DLL Name/{print tolower($3)}')
+    ALLOWED='^(kernel32|user32|advapi32|ws2_32|msvcrt|setupapi|ole32|oleaut32|shell32|gdi32|winmm|hid|cfgmgr32|bcrypt|version)\.dll$' ;;
+  darwin-*)
+    LIBS=$(otool -L "$BIN" | tail -n +2 | awk '{print $1}')
+    ALLOWED='^(/usr/lib/|/System/Library/)' ;;
+esac
+echo "runtime libraries of $EXE:"; echo "$LIBS" | sed 's/^/  /'
+BAD=$(echo "$LIBS" | grep -Ev "$ALLOWED" || true)
+if [ -n "$BAD" ]; then echo "ERROR: non-system runtime libraries: $BAD" >&2; exit 1; fi
+
 NAME=tool-openocd-riscv-wch-$TARGET-$PKG_VERSION
 (cd "$PKG" && tar --format=ustar -czf "$OUT/$NAME.tar.gz" .)
 echo "built $OUT/$NAME.tar.gz"
-"$PKG/bin/$EXE" --version 2>&1 | head -1 || true
+case "$TARGET" in windows-*) ;; *) "$BIN" --version 2>&1 | head -1 ;; esac
