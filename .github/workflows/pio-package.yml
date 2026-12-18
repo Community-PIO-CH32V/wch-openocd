@@ -32,7 +32,7 @@ jobs:
     steps:
       - name: Install git
         run: apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
       - name: Install build dependencies
@@ -41,7 +41,7 @@ jobs:
           sh contrib/pio/deps-ubuntu.sh
       - name: Build
         run: bash contrib/pio/build.sh ${{ matrix.target }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: ${{ matrix.target }}
           path: dist/*.tar.gz
@@ -54,12 +54,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # both on Apple Silicon: x86_64 is cross-compiled (Homebrew no
+          # longer supports Intel runners)
           - target: darwin-x64
-            os: macos-15-intel
+            os: macos-15
           - target: darwin-arm64
-            os: macos-14
+            os: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
       - name: Install build dependencies
@@ -68,7 +70,7 @@ jobs:
           echo "$(brew --prefix texinfo)/bin" >> "$GITHUB_PATH"
       - name: Build
         run: bash contrib/pio/build.sh ${{ matrix.target }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: ${{ matrix.target }}
           path: dist/*.tar.gz
@@ -90,18 +92,24 @@ jobs:
             os: ubuntu-latest
             exe: bin/openocd
           - target: darwin-arm64
-            os: macos-14
+            os: macos-15
+            exe: bin/openocd
+          # x86_64 binary under Rosetta 2
+          - target: darwin-x64
+            os: macos-15
             exe: bin/openocd
     defaults:
       run:
         shell: bash
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v5
         with:
           name: ${{ matrix.target }}
       - name: Run
         run: |
+          if [ "${{ matrix.target }}" = darwin-x64 ]; then /usr/sbin/softwareupdate --install-rosetta --agree-to-license || true; fi
           mkdir pkg && tar -xzf *.tar.gz -C pkg && cd pkg
+          file ${{ matrix.exe }} || true
           cat package.json
           ./${{ matrix.exe }} --version
           ./${{ matrix.exe }} -s scripts -s bin -c "adapter list" -c shutdown 2>&1 | tee adapters.txt
@@ -113,7 +121,7 @@ jobs:
     needs: [test]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v5
         with:
           path: dist
           merge-multiple: true

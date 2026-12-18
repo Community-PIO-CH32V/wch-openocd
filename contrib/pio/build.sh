@@ -70,6 +70,11 @@ fi
 if ! ls "$DEPS"/lib/libhidapi*.a >/dev/null 2>&1; then
   fetch "https://github.com/libusb/hidapi/archive/refs/tags/hidapi-$HIDAPI_VER.tar.gz" hidapi.tar.gz
   rm -rf "$WORK/hidapi-hidapi-$HIDAPI_VER"; tar -C "$WORK" -xzf "$WORK/hidapi.tar.gz"
+  # hidapi 0.10.1 sets AC_CONFIG_MACRO_DIR twice (lines 14 and 16), which
+  # autoconf >= 2.70 rejects; drop the second one
+  awk '/^AC_CONFIG_MACRO_DIR/ { if (seen++) next } { print }' \
+    "$WORK/hidapi-hidapi-$HIDAPI_VER/configure.ac" > "$WORK/configure.ac.tmp"
+  mv "$WORK/configure.ac.tmp" "$WORK/hidapi-hidapi-$HIDAPI_VER/configure.ac"
   (cd "$WORK/hidapi-hidapi-$HIDAPI_VER" && ./bootstrap &&
    PKG_CONFIG_PATH="$DEPS/lib/pkgconfig" ./configure ${HOST_ARGS[@]+"${HOST_ARGS[@]}"} --prefix="$DEPS" --enable-static --disable-shared &&
    make -j"$JOBS" && make install)
@@ -169,4 +174,5 @@ if [ -n "$BAD" ]; then echo "ERROR: non-system runtime libraries: $BAD" >&2; exi
 NAME=tool-openocd-riscv-wch-$TARGET-$PKG_VERSION
 (cd "$PKG" && tar --format=ustar -czf "$OUT/$NAME.tar.gz" .)
 echo "built $OUT/$NAME.tar.gz"
-case "$TARGET" in windows-*) ;; *) "$BIN" --version 2>&1 | head -1 ;; esac
+# run it when it is a native build (the test job runs all packages)
+if [ ${#HOST_ARGS[@]} -eq 0 ]; then "$BIN" --version 2>&1 | head -1; fi
