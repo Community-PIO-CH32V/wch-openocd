@@ -23,6 +23,8 @@
 #include "target/target_type.h"
 #include "target/armv7m.h"
 #include "target/arc.h"
+#include "target/register.h"
+#include "target/riscv/gdb_regs.h"
 
 #define UNIMPLEMENTED 0xFFFFFFFFU
 
@@ -105,6 +107,41 @@ static const struct stack_register_offset arc_callee_saved[] = {
 	{ ARC_FP,  56,  32 },
 	{ ARC_R30,  60,  32 }
 };
+/* RISC-V: a thread that is switched out has sp, ra, s0, s1 (and s2-s11
+ * unless RV32E) in thread->callee_saved (arch/riscv/core/switch.S);
+ * THREAD_INFO_OFFSET_T_STACK_PTR is the offset of callee_saved.sp. */
+static const struct stack_register_offset riscv_callee_saved[] = {
+	{ GDB_REGNO_SP,  0,  32 },
+	{ GDB_REGNO_RA,  4,  32 },
+	{ GDB_REGNO_S0,  8,  32 },
+	{ GDB_REGNO_S1,  12, 32 },
+	{ GDB_REGNO_S2,  16, 32 },
+	{ GDB_REGNO_S3,  20, 32 },
+	{ GDB_REGNO_S4,  24, 32 },
+	{ GDB_REGNO_S5,  28, 32 },
+	{ GDB_REGNO_S6,  32, 32 },
+	{ GDB_REGNO_S7,  36, 32 },
+	{ GDB_REGNO_S8,  40, 32 },
+	{ GDB_REGNO_S9,  44, 32 },
+	{ GDB_REGNO_S10, 48, 32 },
+	{ GDB_REGNO_S11, 52, 32 },
+};
+
+static const struct rtos_register_stacking riscv_callee_saved_stacking = {
+	.stack_registers_size = 56,
+	.stack_growth_direction = -1,
+	.num_output_registers = ARRAY_SIZE(riscv_callee_saved),
+	.register_offsets = riscv_callee_saved,
+};
+
+/* RV32E (CH32V003, CH32V00x): only sp, ra, s0 and s1 */
+static const struct rtos_register_stacking riscv_e_callee_saved_stacking = {
+	.stack_registers_size = 16,
+	.stack_growth_direction = -1,
+	.num_output_registers = 4,
+	.register_offsets = riscv_callee_saved,
+};
+
 static const struct rtos_register_stacking arm_callee_saved_stacking = {
 	.stack_registers_size = 36,
 	.stack_growth_direction = -1,
@@ -331,6 +368,50 @@ static int zephyr_get_arm_state(struct rtos *rtos, target_addr_t *addr,
 	return 0;
 }
 
+/* RISC-V-specific implementation. GDB gets x0-x31 and pc: the thread
+ * continues at callee_saved.ra (the return from arch_switch() into
+ * z_swap()), so pc = ra, and GDB unwinds from there with sp and s0-s11.
+ * The caller-saved registers are not saved by a switch (it is a function
+ * call) and read as 0. */
+static int zephyr_get_riscv_state(struct rtos *rtos, target_addr_t *addr,
+			 struct zephyr_params *params,
+			 struct rtos_reg *callee_saved_reg_list,
+			 struct rtos_reg **reg_list, int *num_regs)
+{
+	const struct rtos_register_stacking *stacking = params->callee_saved_stacking;
+	struct reg *misa = register_get_by_name(rtos->target->reg_cache, "misa", true);
+	uint8_t data[56];
+	int retval;
+
+	/* misa bit 4: RV32E base ISA, which has only s0 and s1 */
+	if (misa && misa->type && misa->type->get(misa) == ERROR_OK
+			&& (buf_get_u32(misa->value, 0, 32) & (1 << 4)))
+		stacking = &riscv_e_callee_saved_stacking;
+
+	retval = target_read_buffer(rtos->target, *addr,
+			stacking->stack_registers_size, data);
+	if (retval != ERROR_OK) {
+		LOG_ERROR("Zephyr: could not read the callee-saved registers at 0x%" TARGET_PRIxADDR,
+				*addr);
+		return retval;
+	}
+
+	*num_regs = GDB_REGNO_PC + 1;
+	*reg_list = calloc(*num_regs, sizeof(struct rtos_reg));
+	if (!*reg_list)
+		return ERROR_FAIL;
+	for (int i = 0; i < *num_regs; i++) {
+		(*reg_list)[i].number = i;
+		(*reg_list)[i].size = 32;
+	}
+	for (int i = 0; i < stacking->num_output_registers; i++) {
+		const struct stack_register_offset *o = &stacking->register_offsets[i];
+		memcpy((*reg_list)[o->number].value, data + o->offset, 4);
+	}
+	memcpy((*reg_list)[GDB_REGNO_PC].value, (*reg_list)[GDB_REGNO_RA].value, 4);
+	return ERROR_OK;
+}
+
 static struct zephyr_params zephyr_params_list[] = {
 	{
 		.target_name = "cortex_m",
@@ -356,6 +437,18 @@ static struct zephyr_params zephyr_params_list[] = {
 		.cpu_saved_fp_stacking = &arm_cpu_saved_fp_stacking,
 		.get_cpu_state = &zephyr_get_arm_state,
 
+	},
+	{
+		.target_name = "wch_riscv",
+		.pointer_width = 4,
+		.callee_saved_stacking = &riscv_callee_saved_stacking,
+		.get_cpu_state = &zephyr_get_riscv_state,
+	},
+	{
+		.target_name = "riscv",
+		.pointer_width = 4,
+		.callee_saved_stacking = &riscv_callee_saved_stacking,
+		.get_cpu_state = &zephyr_get_riscv_state,
 	},
 	{
 		.target_name = "arcv2",
