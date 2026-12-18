@@ -50,6 +50,8 @@ case "$TARGET" in
     export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-11.0}
     export CC="clang -arch $ARCH"
     [ "$(uname -m)" != "$ARCH" ] && HOST_ARGS=(--host=$ARCH-apple-darwin)
+    # the static libusb needs these; its libusb-1.0.pc does not list Security
+    LDFLAGS_EXTRA="-framework IOKit -framework CoreFoundation -framework Security"
     ;;
   *) echo "unknown target $TARGET" >&2; exit 1 ;;
 esac
