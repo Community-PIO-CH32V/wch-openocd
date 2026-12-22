@@ -48,8 +48,8 @@ jobs:
           if-no-files-found: error
 
   # Both macOS targets in one job on Apple Silicon (x86_64 is cross-compiled;
-  # Homebrew no longer supports Intel runners). One job instead of two: with
-  # two macOS jobs per run, the second one repeatedly got no runner.
+  # Homebrew no longer supports Intel runners). A single macOS job per run:
+  # additional macOS jobs repeatedly got no runner.
   build-macos:
     name: darwin-arm64 + darwin-x64
     runs-on: macos-15
@@ -65,6 +65,23 @@ jobs:
         run: bash contrib/pio/build.sh darwin-arm64
       - name: Build darwin-x64
         run: bash contrib/pio/build.sh darwin-x64
+      # Tested here, not in the test job: a second macOS job per run often
+      # gets no runner. build.sh has already checked with otool that only
+      # system libraries are used and there is no LC_RPATH/@rpath.
+      - name: Test both packages (x86_64 under Rosetta 2)
+        run: |
+          /usr/sbin/softwareupdate --install-rosetta --agree-to-license || true
+          for f in dist/*.tar.gz; do
+            echo "::group::$f"
+            rm -rf pkg && mkdir pkg && tar -xzf "$f" -C pkg
+            (cd pkg
+             file bin/openocd
+             ./bin/openocd --version
+             ./bin/openocd -s scripts -s bin -c "adapter list" -c shutdown 2>&1 | tee adapters.txt
+             grep -q wlinke adapters.txt
+             grep -q cmsis-dap adapters.txt)
+            echo "::endgroup::"
+          done
       - uses: actions/upload-artifact@v5
         with:
           name: darwin-arm64
@@ -91,10 +108,7 @@ jobs:
           - target: linux-x64
             os: ubuntu-latest
             exe: bin/openocd
-          # both macOS packages in one job, x86_64 under Rosetta 2
-          - target: darwin
-            os: macos-15
-            exe: bin/openocd
+          # macOS: tested in the build-macos job
     defaults:
       run:
         shell: bash
@@ -105,7 +119,6 @@ jobs:
           merge-multiple: true
       - name: Run
         run: |
-          if [ "${{ matrix.target }}" = darwin ]; then /usr/sbin/softwareupdate --install-rosetta --agree-to-license || true; fi
           for f in *.tar.gz; do
             echo "::group::$f"
             rm -rf pkg && mkdir pkg && tar -xzf "$f" -C pkg
