@@ -72,6 +72,8 @@ static void write_memory_sba_simple(struct target *target, target_addr_t addr, u
 static void read_memory_sba_simple(struct target *target, target_addr_t addr,
 		uint32_t *rd_buf, uint32_t read_size, uint32_t sbcs);
 extern unsigned char riscvchip;
+int resetcount=0;
+extern unsigned int chip_type;
 /**
  * Since almost everything can be accomplish by scanning the dbus register, all
  * functions here assume dbus is already selected. The exception are functions
@@ -241,9 +243,10 @@ static riscv013_info_t *get_info(const struct target *target)
 static dm013_info_t *get_dm(struct target *target)
 {
 	RISCV013_INFO(info);
-	if (info->dm)
+	if (info->dm){
+		// printf("dm->current_hartid %d\n",info->dm->current_hartid);
 		return info->dm;
-
+	}
 	int abs_chain_position = target->tap->abs_chain_position;
 	
 	dm013_info_t *entry;
@@ -373,7 +376,11 @@ static int dmi_op_timeout(struct target *target, uint32_t *data_in,
 		}else{
 			transfer(0, (unsigned char	)address, data_out, (unsigned char	)dmi_op, &address_in, &recvData,&recvOP);
 		}
+		if(riscvchip==0xc6)
+			return ERROR_OK;
+
 		status = recvOP;
+		
 		if (status == DMI_STATUS_BUSY) {
 			if (dmi_busy_encountered)
 				*dmi_busy_encountered = true;
@@ -381,6 +388,7 @@ static int dmi_op_timeout(struct target *target, uint32_t *data_in,
 		} else if (status == DMI_STATUS_SUCCESS) {
 			break;
 		} else {
+			
 			return ERROR_FAIL;
 		}
 		if (time(NULL) - start > timeout_sec)
@@ -517,7 +525,9 @@ static int wait_for_idle(struct target *target, uint32_t *abstractcs)
 
 static int dm013_select_target(struct target *target)
 {
+	
 	riscv013_info_t *info = get_info(target);
+	
 	return dm013_select_hart(target, info->index);
 }
 
@@ -1047,11 +1057,21 @@ static bool has_sufficient_progbuf(struct target *target, unsigned size)
 {
 	LOG_TARGET_DEBUG(target, "%s <- 0x%" PRIx64, gdb_regno_name(number), value);
 
+	uint64_t sa0;
+	// register_read_abstract(target, &sa0, GDB_REGNO_A0,register_size(target, number));
+//    LOG_INFO(" BEFOR A0=%d", sa0);
+
+if (!((number == GDB_REGNO_VTYPE)||(number == GDB_REGNO_VL))){
 	int result = register_write_abstract(target, number, value,
 			register_size(target, number));
 	if (result == ERROR_OK || !has_sufficient_progbuf(target, 2) ||
 			!riscv_is_halted(target))
 		return result;
+	}
+
+	
+	// register_read_abstract(target, &sa0, GDB_REGNO_A0,register_size(target, number));
+	// LOG_INFO(" after A0=%d", sa0);
 
 	struct riscv_program program;
 	riscv_program_init(&program, target);
@@ -1147,8 +1167,15 @@ static bool has_sufficient_progbuf(struct target *target, unsigned size)
 /** Actually read registers from the target right now. */
 static int register_read_direct(struct target *target, uint64_t *value, uint32_t number)
 {
-	if (dm013_select_target(target) != ERROR_OK)
+	if (dm013_select_target(target) != ERROR_OK){
+		
 		return ERROR_FAIL;
+	}
+	
+
+	uint64_t sa0;
+	register_read_abstract(target, &sa0, GDB_REGNO_A0,register_size(target, number));
+	
 
 	int result = register_read_abstract(target, value, number,
 			register_size(target, number));
@@ -1156,11 +1183,13 @@ static int register_read_direct(struct target *target, uint64_t *value, uint32_t
 	if (result != ERROR_OK &&
 			has_sufficient_progbuf(target, 2) &&
 			number > GDB_REGNO_XPR31) {
+		
 		struct riscv_program program;
 		riscv_program_init(&program, target);
 
 		scratch_mem_t scratch;
 		bool use_scratch = false;
+
 
 		if (riscv_save_register(target, GDB_REGNO_S0) != ERROR_OK)
 			return ERROR_FAIL;
@@ -1207,6 +1236,7 @@ static int register_read_direct(struct target *target, uint64_t *value, uint32_t
 
 		/* Execute program. */
 		result = riscv_program_exec(&program, target);
+		register_write_abstract(target, GDB_REGNO_A0, sa0,register_size(target, number));
 		/* Don't message on error. Probably the register doesn't exist. */
 
 		if (use_scratch) {
@@ -1359,7 +1389,8 @@ static int examine(struct target *target)
 		hartsel >>= 1;
 	}
 	LOG_DEBUG("hartsellen=%d", info->hartsellen);
-
+    if(riscvchip==0xc6)
+   		info->hartsellen =2;
 	uint32_t hartinfo;
 	if (dmi_read(target, &hartinfo, DM_HARTINFO) != ERROR_OK)
 		return ERROR_FAIL;
@@ -1408,6 +1439,7 @@ static int examine(struct target *target)
 	/* Before doing anything else we must first enumerate the harts. */
 	if (dm->hart_count < 0) {
 		for (int i = 0; i < MIN(RISCV_MAX_HARTS, 1 << info->hartsellen); ++i) {
+			
 			if (dm013_select_hart(target, i) != ERROR_OK)
 				return ERROR_FAIL;
 
@@ -2065,13 +2097,33 @@ static int init_target(struct command_context *cmd_ctx,
 
 	return ERROR_OK;
 }
-
+extern bool V5F;
+extern bool firstb;
+uint64_t  v5fspc=0;
 static int assert_reset(struct target *target)
 {
+	
 	RISCV013_INFO(info);
-
+	// LOG_INFO("VDF  %d\n",V5F);
+  if(info->index !=1)
 	target->reset_halt=1;
 
+ if(V5F){
+     if(info->index==0) 
+		target->reset_halt=1;
+	  else
+	  target->reset_halt=1;
+ 	}
+
+	//  if((!V5F)&&(info->index==1))
+	//  		target->reset_halt=0;
+
+ 	 if(V5F &&(v5fspc==0)){
+		read_memory(target, 0xe000e724, 4, 1, (uint8_t*)(&v5fspc), 4);
+		
+   }
+
+   firstb=false;
 	uint32_t control_base = set_field(0, DM_DMCONTROL_DMACTIVE, 1);
 
 	if (target_has_event_action(target, TARGET_EVENT_RESET_ASSERT)) {
@@ -2101,7 +2153,29 @@ static int assert_reset(struct target *target)
 		control = set_field(control, DM_DMCONTROL_HALTREQ,
 				target->reset_halt ? 1 : 0);
 		control = set_field(control, DM_DMCONTROL_NDMRESET, 1);
+		// if(info->index==1)
+		// 	control = set_field(control, DM_DMCONTROL_RESUMEREQ , 1);
+	
 		dmi_write(target, DM_DMCONTROL, control);
+	
+			
+		if((riscvchip==0xc6)&&!V5F && (((uint16_t)chip_type & 0xf0) ==0)){
+			uint32_t dms;
+			for(int j=0 ;j<100;j++){
+			
+				for(int i=0;i<5;i++){
+					dmi_write(target, DM_DMCONTROL, 0x00000001);
+					dmi_write(target, DM_DMCONTROL, 0x80000001);
+				}
+				usleep(100000);
+				dmi_read(target,&dms,DM_DMSTATUS);
+	
+				if(dms & 0x00000300)
+					break;
+			
+			}
+			
+		}
 	
 	}
 
@@ -2110,26 +2184,46 @@ static int assert_reset(struct target *target)
 	dm013_info_t *dm = get_dm(target);
 	if (!dm)
 		return ERROR_FAIL;
-
+		// if(info->index !=1)
 	/* The DM might have gotten reset if OpenOCD called us in some reset that
 	 * involves SRST being toggled. So clear our cache which may be out of
 	 * date. */
 	riscv013_invalidate_cached_debug_buffer(target);
+	if((info->index ==1)&&(V5F)){
+		
+		register_write_direct(target, GDB_REGNO_DPC, v5fspc);
 
+	}
 	return ERROR_OK;
 }
 
 static int deassert_reset(struct target *target)
 {
-	RISCV013_INFO(info);
-	target->reset_halt=1;
 	
+	RISCV013_INFO(info);
+  if(info->index !=1)
+	target->reset_halt=1;
+	if(V5F){
+		if(info->index==0) 
+		   target->reset_halt=1;
+		 else
+		 	target->reset_halt=1;
+		}
+	// if((!V5F)&&(info->index==1))
+	// 	target->reset_halt=0;
 	/* Clear the reset, but make sure haltreq is still set */
 	uint32_t control = 0;
 	control = set_field(control, DM_DMCONTROL_HALTREQ, target->reset_halt ? 1 : 0);
 	control = set_field(control, DM_DMCONTROL_DMACTIVE, 1);
+	// if(info->index==1)
+	// 	control = set_field(control, DM_DMCONTROL_RESUMEREQ , 1);
+		
 	dmi_write(target, DM_DMCONTROL, set_dmcontrol_hartsel(control, info->index));
-	usleep(10000);
+	
+
+
+
+	
 	uint32_t dmstatus;
 	int dmi_busy_delay = info->dmi_busy_delay;
 	time_t start = time(NULL);
@@ -2175,6 +2269,31 @@ static int deassert_reset(struct target *target)
 		if (!target->rtos)
 			break;
 	}
+	usleep(300000);
+	if((riscvchip==0xc6)&&!V5F && (((uint16_t)chip_type & 0xf0) ==0)){
+		uint32_t dms;
+		for(int j=0 ;j<100;j++){
+			for(int i=0;i<5;i++){
+				dmi_write(target, DM_DMCONTROL, 0x00000001);
+				dmi_write(target, DM_DMCONTROL, 0x80000001);
+			}
+			usleep(10000);
+			dmi_read(target,&dms,DM_DMSTATUS);
+			if(dms & 0x00000300)
+				break;
+		
+		}
+		
+	}
+
+	if((info->index ==1) && V5F){
+	
+	
+		register_write_direct(target, GDB_REGNO_DPC, v5fspc);
+	
+		}
+	
+	
 	info->dmi_busy_delay = dmi_busy_delay;
 	uint64_t tmpDcsr;
 	int res = register_read_direct(target, &tmpDcsr, GDB_REGNO_DCSR);
@@ -2185,7 +2304,8 @@ static int deassert_reset(struct target *target)
 		LOG_DEBUG("[wch] read dcsr value is 0x%x", tmpDcsr);
 		//enable ebreak in m&u mode
 		tmpDcsr = set_field(tmpDcsr, CSR_DCSR_EBREAKM, 1);
-		tmpDcsr = set_field(tmpDcsr, CSR_DCSR_EBREAKU, 1);		
+		tmpDcsr = set_field(tmpDcsr, CSR_DCSR_EBREAKU, 1);	
+		tmpDcsr = set_field(tmpDcsr, CSR_DCSR_STOPTIME, 1);	
 		res = register_write_direct(target, GDB_REGNO_DCSR, tmpDcsr);
 		register_read_direct(target, &tmpDcsr, GDB_REGNO_DCSR);
 		if(res == ERROR_OK){			
@@ -2623,6 +2743,172 @@ static int read_memory_abstract(struct target *target, target_addr_t address,
 	}
 
 	return result;
+}
+
+static int read_memory_abstract_auto_iner(struct target *target, target_addr_t address,
+		uint32_t size, uint32_t count, uint8_t *buffer, uint32_t increment){
+			
+	RISCV013_INFO(info);
+	int result = ERROR_OK;
+	uint32_t value=0;
+	uint32_t * pvalue =&value;
+	int i=0;
+
+	// dmi_write(target,DM_DMCONTROL,0x80000001);
+	// dmi_write(target,DM_DMCONTROL,0x80000001);
+    // dmi_write(target,DM_DMCONTROL,0x00000001);
+	dmi_write(target,DM_ABSTRACTAUTO ,0x00000001);
+	dmi_write(target,DM_DATA1,address);
+	switch (size) {
+		case 1:
+			dmi_write(target,DM_COMMAND ,0x02080000);
+			break;
+		case 2:
+			dmi_write(target,DM_COMMAND ,0x02180000);
+			break;
+		case 4:
+			dmi_write(target,DM_COMMAND ,0x02280000);
+			break;
+		default:
+		   result=ERROR_FAIL;
+		   return result;
+		}
+	while(1){
+		dmi_read(target,&value,DM_DATA0);
+			switch (size) {
+		case 1:
+			memcpy(buffer+i,(uint8_t *)pvalue,1);
+			break;
+		case 2:
+			memcpy(buffer+i*2,(uint8_t *)pvalue,2);
+			break;
+		case 4:
+			memcpy(buffer+i*4,(uint8_t *)pvalue,4);
+			break;
+		default:
+		   result=ERROR_FAIL;
+		   return result;
+		}
+		i++;
+	
+		if(count<=2){
+			dmi_write(target,DM_ABSTRACTAUTO ,0x00000000);
+		}
+		count--;	
+		if(count==0)
+		  break;
+	}
+
+			uint32_t abstractcs = 0;
+			result = wait_for_idle(target, &abstractcs);
+			// printf("result %d\n",result);
+			info->cmderr = get_field(abstractcs, DM_ABSTRACTCS_CMDERR);
+			// printf("cmderr %d\n",info->cmderr);
+			if (info->cmderr != 0 || result != ERROR_OK) {
+				/* Clear the error. */
+				dmi_write(target, DM_ABSTRACTCS, DM_ABSTRACTCS_CMDERR);
+				return ERROR_FAIL;
+			}
+		return result;
+
+}
+
+static int read_memory_abstract_auto(struct target *target, target_addr_t address,
+		uint32_t size, uint32_t count, uint8_t *buffer, uint32_t increment){
+			RISCV013_INFO(info);
+			int result = ERROR_OK;
+			int i=0;	
+			int tcount=count;
+			if(count<=4096){
+				result=read_memory_abstract_auto_iner(target,address,size,count,buffer,increment);
+				if(result==ERROR_FAIL)
+					return result;
+			}else{
+				while(1){
+					
+					result=read_memory_abstract_auto_iner(target,address+4096*i,size,4096,buffer+4096*i,increment);
+					if(result==ERROR_FAIL)
+						return result;
+					i++;
+					tcount=tcount-4096;
+					if(tcount<=4096)
+					  	break;
+				}
+					result=read_memory_abstract_auto_iner(target,address+4096*i,size,tcount,buffer+4096*i,increment);
+					if(result==ERROR_FAIL)
+						return result;
+
+			}
+		return result;
+}
+static int write_memory_abstract_auto(struct target *target, target_addr_t address,
+		uint32_t size, uint32_t count, uint8_t *buffer){
+	
+	RISCV013_INFO(info);
+	int result = ERROR_OK;
+	uint32_t value=0;
+	uint32_t * pvalue =&value;
+	int i=1;
+	// dmi_write(target,DM_DMCONTROL,0x80000001);
+	// dmi_write(target,DM_DMCONTROL,0x80000001);
+    // dmi_write(target,DM_DMCONTROL,0x00000001);
+	dmi_write(target,DM_DATA1,address);
+	
+	
+		switch (size) {
+		case 1:
+		    dmi_write(target,DM_DATA0,(uint32_t)(*buffer));
+			dmi_write(target,DM_COMMAND ,0x02090000);
+			break;
+		case 2:
+		dmi_write(target,DM_DATA0,(uint32_t)(*((uint16_t*)buffer)));
+			dmi_write(target,DM_COMMAND ,0x02190000);
+			break;
+		case 4:
+		dmi_write(target,DM_DATA0,*((uint32_t *)buffer));
+			dmi_write(target,DM_COMMAND ,0x02290000);
+			break;
+		default:
+		   result=ERROR_FAIL;
+		   return result;
+		}
+	if(count==1)
+	   return result;
+	dmi_write(target,DM_ABSTRACTAUTO,0x00000001);
+	while(1){
+			switch (size) {
+		case 1:
+			dmi_write(target,DM_DATA0,(uint32_t)(*(buffer+i)));
+			break;
+		case 2:
+			dmi_write(target,DM_DATA0,(uint32_t)(*((uint16_t*)(buffer+i*2))));
+			break;
+		case 4:
+			dmi_write(target,DM_DATA0,(*((uint32_t*)(buffer+i*4))));
+			break;
+		default:
+		   result=ERROR_FAIL;
+		   return result;
+		}
+		i++;
+		count--;
+		if(count<=2){
+			dmi_write(target,DM_ABSTRACTAUTO ,0x00000000);
+			break;
+		}
+		
+	}
+
+			uint32_t abstractcs = 0;
+			result = wait_for_idle(target, &abstractcs);
+
+			info->cmderr = get_field(abstractcs, DM_ABSTRACTCS_CMDERR);
+			if (info->cmderr != 0 || result != ERROR_OK) {
+				dmi_write(target, DM_ABSTRACTCS, DM_ABSTRACTCS_CMDERR);
+				return ERROR_FAIL;
+			}
+			return result;
+
 }
 
 /*
@@ -3148,10 +3434,28 @@ static int read_memory(struct target *target, target_addr_t address,
 	char *progbuf_result = "disabled";
 	char *sysbus_result = "disabled";
 	char *abstract_result = "disabled";
+	if((riscvchip!=0xc6)&&(count>4))
+	{
+		uint32_t value=0;
+		dmi_write(target,DM_ABSTRACTAUTO ,0x00000001);
+		dmi_read(target,&value,DM_ABSTRACTAUTO);
+		if ((value & 1)==1)
+		{
+				// clock_t start=clock();
+				ret=read_memory_abstract_auto(target, address, size, count, buffer, increment);
 
+				// clock_t end=clock();
+				// printf("time is %0.6f\n",(double)(end- start) / CLOCKS_PER_SEC);
+			if (ret == ERROR_OK)
+				return ret;	
+	}
+
+	}
 	for (unsigned int i = 0; i < RISCV_NUM_MEM_ACCESS_METHODS; i++) {
 		int method = r->mem_access_methods[i];
-
+ 
+		
+		
 		if (method == RISCV_MEM_ACCESS_PROGBUF) {
 			if (mem_should_skip_progbuf(target, address, size, true, &progbuf_result))
 				continue;
@@ -3432,6 +3736,18 @@ static int write_memory(struct target *target, target_addr_t address,
 	char *sysbus_result = "disabled";
 	char *abstract_result = "disabled";
 
+	// if((riscvchip!= 0xc6)&&(count>4)){
+	// 	uint32_t value=0;
+	// 	dmi_write(target,DM_ABSTRACTAUTO ,0x00000001);
+	// 	dmi_read(target,&value,DM_ABSTRACTAUTO);
+	// 	if ((value & 1)==1)
+	// 	{
+	// 		ret=write_memory_abstract_auto(target, address, size, count, buffer);
+
+	// 		if (ret == ERROR_OK)
+	// 			return ret;	
+	// 	}
+	// }
 	for (unsigned int i = 0; i < RISCV_NUM_MEM_ACCESS_METHODS; i++) {
 		int method = r->mem_access_methods[i];
 
@@ -3504,6 +3820,7 @@ struct target_type wch_riscv013_target = {
 static int riscv013_get_register(struct target *target,
 		riscv_reg_t *value, int rid)
 {
+
 	LOG_DEBUG("[%s] reading register %s", target_name(target),
 			gdb_regno_name(rid));
 
@@ -3566,14 +3883,16 @@ static int riscv013_set_register(struct target *target, int rid, uint64_t value)
 static int dm013_select_hart(struct target *target, int hart_index)
 {
 	dm013_info_t *dm = get_dm(target);
+	
 	if (!dm)
 		return ERROR_FAIL;
 	if (hart_index == dm->current_hartid)
 		return ERROR_OK;
-
+   
 	uint32_t dmcontrol = DM_DMCONTROL_DMACTIVE;
 	dmcontrol = set_dmcontrol_hartsel(dmcontrol, hart_index);
 	if (dmi_write(target, DM_DMCONTROL, dmcontrol) != ERROR_OK) {
+	
 		/* Who knows what the state is? */
 		dm->current_hartid = -2;
 		return ERROR_FAIL;
@@ -3648,6 +3967,7 @@ static int riscv013_halt_prep(struct target *target)
 
 static int riscv013_halt_go(struct target *target)
 {
+
 	dm013_info_t *dm = get_dm(target);
 	if (!dm)
 		return ERROR_FAIL;
@@ -3660,7 +3980,25 @@ static int riscv013_halt_go(struct target *target)
 	/* Issue the halt command, and then wait for the current hart to halt. */
 	uint32_t dmcontrol = DM_DMCONTROL_DMACTIVE | DM_DMCONTROL_HALTREQ;
 	dmcontrol = set_dmcontrol_hartsel(dmcontrol, dm->current_hartid);
+	
 	dmi_write(target, DM_DMCONTROL, dmcontrol);
+	
+	if((riscvchip==0xc6)&&(dm->current_hartid==0)&& (((uint16_t)chip_type & 0xf0) ==0)){
+		
+		uint32_t dms;
+		for(int j=0 ;j<100;j++){
+			for(int i=0;i<5;i++){
+				dmi_write(target, DM_DMCONTROL, 0x00000001);
+				dmi_write(target, DM_DMCONTROL, dmcontrol);
+			}
+			
+			dmi_read(target,&dms,DM_DMSTATUS);
+			if(dms & 0x00000300)
+				break;
+		
+		}
+	
+	}
 	uint32_t dmstatus;
 	for (size_t i = 0; i < 256; ++i) {
 		if (dmstatus_read(target, &dmstatus, true) != ERROR_OK)
@@ -3742,7 +4080,7 @@ static bool riscv013_is_halted(struct target *target)
 		LOG_TARGET_ERROR(target, "Hart doesn't exist.");
 	
 	if (get_field(dmstatus, DM_DMSTATUS_ANYHAVERESET)) {
-		LOG_TARGET_INFO(target, "Hart unexpectedly reset!");
+		LOG_TARGET_DEBUG(target, "Hart unexpectedly reset!");
 		/* TODO: Can we make this more obvious to eg. a gdb user? */
 		uint32_t dmcontrol = DM_DMCONTROL_DMACTIVE |
 			DM_DMCONTROL_ACKHAVERESET;
@@ -4214,13 +4552,20 @@ static int riscv013_on_step_or_resume(struct target *target, bool step)
 {
 	if (maybe_execute_fence_i(target) != ERROR_OK)
 		return ERROR_FAIL;
+	
+
+	if(riscvchip !=0xc6)
 	 dmi_write(target,WCH_DMOD,0);
-	/* We want to twiddle some bits in the debug CSR so debugging works. */
+	 /* We want to twiddle some bits in the debug CSR so debugging works. */
 	riscv_reg_t dcsr;
 	int result = register_read_direct(target, &dcsr, GDB_REGNO_DCSR);
 	if (result != ERROR_OK)
 		return result;
-	dcsr = set_field(dcsr, CSR_DCSR_STEP, step);
+	if((riscvchip ==0xc6)&&(target->coreid==0)&& (((uint16_t)chip_type & 0xf0) ==0))
+			return ERROR_OK;
+	    
+	else
+		dcsr = set_field(dcsr, CSR_DCSR_STEP, step);
 	dcsr = set_field(dcsr, CSR_DCSR_EBREAKM, riscv_ebreakm);
 	dcsr = set_field(dcsr, CSR_DCSR_EBREAKS, riscv_ebreaks);
 	dcsr = set_field(dcsr, CSR_DCSR_EBREAKU, riscv_ebreaku);
@@ -4228,13 +4573,14 @@ static int riscv013_on_step_or_resume(struct target *target, bool step)
 		return ERROR_FAIL;
 	if (riscv_flush_registers(target) != ERROR_OK)
 		return ERROR_FAIL;
+
 	return ERROR_OK;
 }
 
 static int riscv013_step_or_resume_current_hart(struct target *target,
 		bool step)
 {
-	// while(1);
+	
 	if (target->state != TARGET_HALTED) {
 		LOG_TARGET_ERROR(target, "Hart is not halted!");
 		return ERROR_FAIL;
@@ -4245,33 +4591,49 @@ static int riscv013_step_or_resume_current_hart(struct target *target,
 		return ERROR_FAIL;
 
 	dm013_info_t *dm = get_dm(target);
+	uint32_t dmcontrol;
 	/* Issue the resume command, and then wait for the current hart to resume. */
-	uint32_t dmcontrol = DM_DMCONTROL_DMACTIVE | DM_DMCONTROL_RESUMEREQ;
 
+	dmcontrol = DM_DMCONTROL_DMACTIVE| DM_DMCONTROL_RESUMEREQ;
 	dmcontrol = set_dmcontrol_hartsel(dmcontrol, dm->current_hartid);
 	
 	dmi_write(target, DM_DMCONTROL,set_field(dmcontrol, DM_DMCONTROL_RESUMEREQ, 0) );
 
-	// printf("xxxx%d\n",set_field(dmcontrol, DM_DMCONTROL_RESUMEREQ, 0));
+	
 	dmi_write(target, DM_DMCONTROL, dmcontrol);
 
 	dmcontrol = set_field(dmcontrol, DM_DMCONTROL_RESUMEREQ, 0);
 
+	if((riscvchip ==0xc6)&&(target->coreid==0)&&(step==1) && (((uint16_t)chip_type & 0xf0) ==0)){
+		uint32_t dms;
+		for(int j=0 ;j<100;j++){
+		
+			dmi_write(target, DM_DMCONTROL, 0x00000001);
+			dmi_write(target, DM_DMCONTROL, 0x80000001);
+			dmi_read(target,&dms,DM_DMSTATUS);
+			if(dms & 0x00000300)
+				break;	
+		}
+	}
 	uint32_t dmstatus;
 	
 	for (size_t i = 0; i < 256; ++i) {
 		usleep(10);
-		if (dmstatus_read(target, &dmstatus, true) != ERROR_OK)
+		if (dmstatus_read(target, &dmstatus, true) != ERROR_OK)	
 			return ERROR_FAIL;
-		if (get_field(dmstatus, DM_DMSTATUS_ALLRESUMEACK) == 0)                          
+	
+		if (get_field(dmstatus, DM_DMSTATUS_ALLRESUMEACK) == 0) {                         
 			continue;
-		if (step && get_field(dmstatus, DM_DMSTATUS_ALLHALTED) == 0)
-			continue;
+		}
+		if (step && get_field(dmstatus, DM_DMSTATUS_ALLHALTED) == 0){
 
+			continue;
+		}
 		dmi_write(target, DM_DMCONTROL, dmcontrol);
+		
 		return ERROR_OK;
 	}
-
+	
 	dmi_write(target, DM_DMCONTROL, dmcontrol);
 
 	LOG_TARGET_ERROR(target, "unable to resume");

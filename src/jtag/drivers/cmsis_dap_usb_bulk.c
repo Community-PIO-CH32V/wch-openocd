@@ -41,7 +41,7 @@
 #include <helper/replacements.h>
 
 #include "cmsis_dap.h"
-
+struct libusb_device_handle *wlink_dev_handle=NULL;
 struct cmsis_dap_backend_data {
 	struct libusb_context *usb_ctx;
 	struct libusb_device_handle *dev_handle;
@@ -51,7 +51,7 @@ struct cmsis_dap_backend_data {
 };
 
 static int cmsis_dap_usb_interface = -1;
-
+ extern int wch_arm_chip;
 static void cmsis_dap_usb_close(struct cmsis_dap *dap);
 static int cmsis_dap_usb_alloc(struct cmsis_dap *dap, unsigned int pkt_sz);
 
@@ -470,6 +470,85 @@ COMMAND_HANDLER(cmsis_dap_handle_usb_interface_command)
 
 	return ERROR_OK;
 }
+
+
+void armchipid(char* arc)
+{
+	if(arc){
+			if((strcmp(arc,"CH32F1x")==0)||(strcmp(arc,"CH32F10x")==0)){
+				wch_arm_chip=0x01;
+			}else if((strcmp(arc,"CH32F2x")==0 ||(strcmp(arc,"CH32F20x")==0))){
+				wch_arm_chip=0x02;
+		}
+    else{
+		LOG_ERROR("The chip_id is empty");
+		}
+	}
+	return ;
+}
+void armflashprotect(uint8_t protect_stat)
+{
+	
+			int transferred = 0;
+            int timeout=300;
+
+			uint8_t buffer_tx[5] = { 0x81, 0x0c, 0x02, 0x08, 0x01};
+			uint8_t txbuf[4]={0x81,0x0d,0x1,0x1};
+			uint8_t buffer_reset[4]={0x81,0x0b,0x1,0x0};
+			uint8_t buffer_check[4]={0x81,0x06,0x01,0x04};
+			uint8_t buffer_rx[20];	
+
+			if (wch_arm_chip == 1)
+				buffer_tx[3] = 0x04;
+			if (wch_arm_chip == 2)
+				buffer_tx[3] = 0x08;
+			libusb_bulk_transfer(wlink_dev_handle, 0x02,buffer_tx,5,&transferred,timeout);
+			libusb_bulk_transfer(wlink_dev_handle, 0x83,buffer_rx,4,&transferred,timeout);
+
+		    uint8_t buffer_txp[11] ={0x81 ,0x06,0x08,0x03,0xff,0xff,0xff,0xff,0xff,0xff,0xff};
+			buffer_txp[3]=protect_stat;
+			libusb_bulk_transfer(wlink_dev_handle, 0x02,buffer_txp,11,&transferred,timeout);
+			libusb_bulk_transfer(wlink_dev_handle, 0x83,buffer_rx,4,&transferred,timeout);
+
+			usleep(500000);
+			libusb_bulk_transfer(wlink_dev_handle, 0x02,buffer_reset,4,&transferred,timeout);
+			libusb_bulk_transfer(wlink_dev_handle, 0x83,buffer_rx,4,&transferred,timeout);
+
+			libusb_bulk_transfer(wlink_dev_handle, 0x02,txbuf,sizeof(txbuf),&transferred,timeout);
+			usleep(1000);
+			libusb_bulk_transfer(wlink_dev_handle, 0x83,buffer_rx,7,&transferred,timeout);
+
+			libusb_bulk_transfer(wlink_dev_handle, 0x02,buffer_tx,5,&transferred,timeout);
+			libusb_bulk_transfer(wlink_dev_handle, 0x83,buffer_rx,4,&transferred,timeout);
+
+			libusb_bulk_transfer(wlink_dev_handle, 0x02,buffer_check,4,&transferred,timeout);
+			libusb_bulk_transfer(wlink_dev_handle, 0x83,buffer_rx,4,&transferred,timeout);
+			if((protect_stat==0x03)&&(buffer_rx[3]==0x01)){
+					LOG_INFO("Success to Enable Read-Protect");
+			}else if((protect_stat==0x02)&&(buffer_rx[3]==0x00)){
+					LOG_INFO("Success to Disable Read-Protect");
+			}else{
+					LOG_ERROR("Operation failed");
+					return ;
+			}
+
+	return ;
+}
+
+void wlink_armversion(struct cmsis_dap *dap){
+	
+	int transferred = 0;
+	unsigned char txbuf[4]={0x81,0x0d,0x1,0x1};
+	unsigned char rxbuf[20];
+	int len=7;
+	char * wlink_name=NULL;
+	wlink_dev_handle=dap->bdata->dev_handle;
+	libusb_bulk_transfer(dap->bdata->dev_handle, 0x02,txbuf,sizeof(txbuf),&transferred,300);
+	usleep(1000);
+	libusb_bulk_transfer(dap->bdata->dev_handle, 0x83,rxbuf,len,&transferred,300);
+}
+
+
 
 const struct command_registration cmsis_dap_usb_subcommand_handlers[] = {
 	{

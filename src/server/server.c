@@ -63,7 +63,7 @@ static int polling_period = 100;
 
 /* address by name on which to listen for incoming TCP/IP connections */
 static char *bindto_name;
-
+bool startcore1=false;
 static int add_connection(struct service *service, struct command_context *cmd_ctx)
 {
 	socklen_t address_size;
@@ -99,6 +99,8 @@ static int add_connection(struct service *service, struct command_context *cmd_c
 			sizeof(int));			/* length of option value */
 
 		LOG_INFO("accepting '%s' connection on tcp/%s", service->name, service->port);
+			if(service->port==3334)
+				startcore1=true;
 		retval = service->new_connection(c);
 		if (retval != ERROR_OK) {
 			close_socket(c->fd);

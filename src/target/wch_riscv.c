@@ -211,7 +211,7 @@ static int maybe_add_trigger_t2(struct target *target,
 		struct trigger *trigger, uint64_t tdata1)
 {
 	RISCV_INFO(r);
-
+ 
 	/* tselect is already set */
 	if (tdata1 & (CSR_MCONTROL_EXECUTE | CSR_MCONTROL_STORE | CSR_MCONTROL_LOAD)) {
 		/* Trigger is already in use, presumably by user code. */
@@ -244,7 +244,8 @@ static int maybe_add_trigger_t2(struct target *target,
 		return result;
 	LOG_DEBUG("tdata1=0x%" PRIx64, tdata1_rb);
 
-	
+
+
 
 	if (tdata1 != tdata1_rb) {
 		LOG_DEBUG("Trigger doesn't support what we need; After writing 0x%"
@@ -255,6 +256,7 @@ static int maybe_add_trigger_t2(struct target *target,
 	}
 
 	riscv_set_register(target, GDB_REGNO_TDATA2, trigger->address);
+
 
 	return ERROR_OK;
 }
@@ -334,8 +336,7 @@ static int add_trigger(struct target *target, struct trigger *trigger)
 		if (result != ERROR_OK)
 			return result;
 		int type = get_field(tdata1, CSR_TDATA1_TYPE(riscv_xlen(target)));
-		
-		
+
 		result = ERROR_OK;
 		switch (type) {
 			case 1:
@@ -458,8 +459,10 @@ int wch_riscv_read_by_any_size(struct target *target, target_addr_t address, uin
  * */
 int wch_riscv_write_by_any_size(struct target *target, target_addr_t address, uint32_t size, uint8_t *buffer)
 {
+	
 	assert(size == 1 || size == 2 ||  size == 4 || size == 8);
-    if(address<0x20000000){
+
+	if(address<0x20000000){
 			if((address>=0x08000000)&&(riscvchip!=0x09) )
 				address -= 0x08000000;
 		
@@ -470,7 +473,6 @@ int wch_riscv_write_by_any_size(struct target *target, target_addr_t address, ui
 	unsigned int preferred_size = size;
 	while (address % preferred_size != 0)
 		preferred_size /= 2;
-
 	/* First try the preferred (most natural) access size. */
 	if (write_by_given_size(target, address, size, buffer, preferred_size) == ERROR_OK)
 		return ERROR_OK;
@@ -490,16 +492,23 @@ int wch_riscv_write_by_any_size(struct target *target, target_addr_t address, ui
 	return ERROR_FAIL;
 }
 
-
+bool firstb=false;
 int wch_riscv_add_breakpoint(struct target *target, struct breakpoint *breakpoint)
-{
-	LOG_TARGET_DEBUG(target, "@0x%" TARGET_PRIxADDR, breakpoint->address);
+{	
 	
+	LOG_TARGET_DEBUG(target, "@0x%" TARGET_PRIxADDR, breakpoint->address);
+
 	assert(breakpoint);
-	if((riscvchip==6 ||(((uint16_t)chip_type) ==0x050c)||((chip_type) ==0x92000009)||(riscvchip==0x0c)||(riscvchip==0x0e)||(riscvchip==0x46)||(riscvchip==0x0f)||(riscvchip==0x86)||(riscvchip==0x4b)||(riscvchip==0x8e)) &&  target->breakpoints )	
+
+
+
+	if(riscvchip==6 ||(((uint16_t)chip_type) ==0x050c)||((chip_type) ==0x92000009)
+	   ||(riscvchip==0x0c)||(riscvchip==0x0e)||(riscvchip==0x46)||
+	  (riscvchip==0x0f)||(riscvchip==0x86)||(riscvchip==0x4b)||(riscvchip==0x8e)||(riscvchip==0x8b)||(riscvchip==0xcb)
+	  ||((riscvchip==0xc6)&& (target->coreid==1)) ||(riscvchip==0xce) ||((riscvchip==0xc6)&&(chip_type &0xf0)) ||(riscvchip==0xA6)||(riscvchip==0xE6) ||(riscvchip==0xab)&&  target->breakpoints)
 		breakpoint->type = BKPT_HARD;
 
-	if((riscvchip==6 ||(((uint16_t)chip_type) ==0x050c)||(riscvchip==0x0b && (chip_type !=0x92000009))||(riscvchip==0x0c)||(riscvchip==0x0e)) && breakpoint->type == BKPT_HARD && target->breakpoints ){
+	if((riscvchip==6 ||(((uint16_t)chip_type) ==0x050c)||(riscvchip==0x0b && (chip_type !=0x92000009))||(riscvchip==0x0c)||(riscvchip==0x0e)) ||  ((riscvchip==0xc6)&& (target->coreid==1)) ||((riscvchip==0xc6)&&(chip_type &0xf0)) ||(riscvchip==0xab)  && breakpoint->type == BKPT_HARD && target->breakpoints ){
 			
 			struct breakpoint *p= target->breakpoints->next;
 			int len=0;
@@ -510,11 +519,19 @@ int wch_riscv_add_breakpoint(struct target *target, struct breakpoint *breakpoin
 			if(len>3)
 				breakpoint->type = BKPT_SOFT;		
 		}
-	if(riscvchip==1||riscvchip==2||riscvchip==3 ||riscvchip==7 ||riscvchip==9  ||riscvchip==0x4E ||riscvchip==0x0a ||(((uint16_t)chip_type) ==0x0500)&&(riscvchip!=0x8e)){
+	if(riscvchip==1||riscvchip==2||riscvchip==3 ||riscvchip==7 ||riscvchip==9  ||riscvchip==0x4E ||riscvchip==0x0a  ||((((uint16_t)chip_type) ==0x1500)&& riscvchip ==0x05)   ||((((uint16_t)chip_type) ==0x0500)&& riscvchip !=0xce)&&(riscvchip!=0x8e) || ((riscvchip==0xc6)&& (target->coreid==0)&& (((uint16_t)chip_type & 0xf0) ==0))){
 			breakpoint->type = BKPT_SOFT;
 		}
 
-	
+	if((riscvchip==0xc6)&&(target->coreid==0)&&(breakpoint->address<0x20000000) &&((((uint16_t)chip_type & 0xf0) ==0))){	
+		if(firstb){
+			LOG_ERROR("THE ADDRESS DONOT SUPPORT ENABLE BREAKPOINT");
+			return ERROR_FAIL;
+		}else{
+			firstb=true;
+		}
+	}
+	// LOG_INFO("BREAK TYPE %d",breakpoint->type);
 	if (breakpoint->type == BKPT_SOFT) {
 		/** @todo check RVC for size/alignment */
 		if (!(breakpoint->length == 4 || breakpoint->length == 2)) {
@@ -526,7 +543,7 @@ int wch_riscv_add_breakpoint(struct target *target, struct breakpoint *breakpoin
 			LOG_ERROR("Invalid breakpoint alignment for address 0x%" TARGET_PRIxADDR, breakpoint->address);
 			return ERROR_FAIL;
 		}
-
+	
 		/* Read the original instruction. */
 		if (wch_riscv_read_by_any_size(
 				target, breakpoint->address, breakpoint->length, breakpoint->orig_instr) != ERROR_OK) {
@@ -544,6 +561,7 @@ int wch_riscv_add_breakpoint(struct target *target, struct breakpoint *breakpoin
 					TARGET_PRIxADDR, breakpoint->length, breakpoint->address);
 			return ERROR_FAIL;
 		} 
+	
 
 	} else if (breakpoint->type == BKPT_HARD) {
 		struct trigger trigger;
@@ -563,7 +581,7 @@ int wch_riscv_add_breakpoint(struct target *target, struct breakpoint *breakpoin
 static int remove_trigger(struct target *target, struct trigger *trigger)
 {
 	RISCV_INFO(r);
-
+ 
 	if (riscv_enumerate_triggers(target) != ERROR_OK)
 		return ERROR_FAIL;
 
@@ -595,6 +613,7 @@ static int remove_trigger(struct target *target, struct trigger *trigger)
 int wch_riscv_remove_breakpoint(struct target *target,
 		struct breakpoint *breakpoint)
 {
+
 	if (breakpoint->type == BKPT_SOFT) {
 		uint8_t buf[32];
 		
@@ -925,7 +944,7 @@ int wch_riscv_halt(struct target *target)
 
 static int riscv_assert_reset(struct target *target)
 {
-	LOG_DEBUG("[%d]", target->coreid);
+	// LOG_INFO("[%d]", target->coreid);
 	struct target_type *tt = get_target_type(target);
 	riscv_invalidate_register_cache(target);
 	return tt->assert_reset(target);
@@ -933,7 +952,7 @@ static int riscv_assert_reset(struct target *target)
 
 static int riscv_deassert_reset(struct target *target)
 {
-	LOG_DEBUG("[%d]", target->coreid);
+	// LOG_INFO("[%d]", target->coreid);
 	struct target_type *tt = get_target_type(target);
 	return tt->deassert_reset(target);
 }
@@ -1367,13 +1386,13 @@ static int riscv_write_memory(struct target *target, target_addr_t address,
 }
 
 
-
+extern bool resetg;
 static int riscv_get_gdb_reg_list_internal(struct target *target,
 		struct reg **reg_list[], int *reg_list_size,
 		enum target_register_class reg_class, bool read)
 {
 	LOG_TARGET_DEBUG(target, "reg_class=%d, read=%d", reg_class, read);
-
+ 
 	if (!target->reg_cache) {
 		LOG_ERROR("Target not initialized. Return ERROR_FAIL.");
 		return ERROR_FAIL;
@@ -1395,19 +1414,20 @@ static int riscv_get_gdb_reg_list_internal(struct target *target,
 	if (!*reg_list)
 		return ERROR_FAIL;
 
-	for (int i = 0; i < *reg_list_size; i++) {
-		assert(!target->reg_cache->reg_list[i].valid ||
-				target->reg_cache->reg_list[i].size > 0);
-		(*reg_list)[i] = &target->reg_cache->reg_list[i];
-		if (read &&
-				target->reg_cache->reg_list[i].exist &&
-				!target->reg_cache->reg_list[i].valid) {
-			if (target->reg_cache->reg_list[i].type->get(
-						&target->reg_cache->reg_list[i]) != ERROR_OK)
-				return ERROR_FAIL;
+		for (int i = 0; i < *reg_list_size; i++) {
+			assert(!target->reg_cache->reg_list[i].valid ||
+					target->reg_cache->reg_list[i].size > 0);
+			(*reg_list)[i] = &target->reg_cache->reg_list[i];
+			if (read &&
+					target->reg_cache->reg_list[i].exist &&
+					!target->reg_cache->reg_list[i].valid) {
+				if (target->reg_cache->reg_list[i].type->get(
+							&target->reg_cache->reg_list[i]) != ERROR_OK)
+							{ 
+									return ERROR_FAIL;
+				}
+			}
 		}
-	}
-
 	return ERROR_OK;
 }
 
@@ -1854,6 +1874,7 @@ int wch_riscv_openocd_poll(struct target *target)
 			return ERROR_FAIL;
 		target->state = TARGET_HALTED;
 	}
+	
 
 	if (target->debug_reason == DBG_REASON_BREAKPOINT) {
 		int retval;

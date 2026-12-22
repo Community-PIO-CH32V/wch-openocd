@@ -153,7 +153,9 @@ static int gdb_use_target_description = 1;
 
 /* current processing free-run type, used by file-I/O */
 static char gdb_running_type;
-
+ bool resetg=false;
+ char regold[1024];
+ bool regback=true;
 static int gdb_last_signal(struct target *target)
 {
 	switch (target->debug_reason) {
@@ -412,11 +414,11 @@ static void gdb_log_outgoing_packet(struct connection *connection, char *packet_
 
 	if (find_nonprint_char(packet_buf, packet_len)){
 		
-		LOG_TARGET_DEBUG(target, "sending packet: $<binary-data-%u-bytes>#%2.2x",
+		LOG_INFO(/*target, */"sending packet: $<binary-data-%u-bytes>#%2.2x",
 			packet_len, checksum);
 			}
 	else
-		LOG_TARGET_DEBUG(target, "sending packet: $%.*s#%2.2x", packet_len, packet_buf,
+		LOG_INFO(/*target, */"sending packet: $%.*s#%2.2x", packet_len, packet_buf,
 			checksum);
 }
 
@@ -792,6 +794,7 @@ static int gdb_output(struct command_context *context, const char *line)
 
 static void gdb_signal_reply(struct target *target, struct connection *connection)
 {
+	// LOG_INFO("%s\n",__func__);
 	struct gdb_connection *gdb_connection = connection->priv;
 	char sig_reply[65];
 	char stop_reason[32];
@@ -1242,6 +1245,7 @@ static void gdb_target_to_reg(struct target *target,
 static int gdb_get_registers_packet(struct connection *connection,
 		char const *packet, int packet_size)
 {
+	
 	struct target *target = get_target_from_connection(connection);
 	struct reg **reg_list;
 	int reg_list_size;
@@ -1301,8 +1305,19 @@ static int gdb_get_registers_packet(struct connection *connection,
 		free(reg_packet_p_debug);
 	}
 #endif
+// LOG_INFO("reg_packet_size %d\n",reg_packet_size);
+// if((target->coreid==1)&&(regback))
+// 	{
+// 		LOG_INFO("CCCCCCCCCCCCCCCCCCCCCCCCCCCCC");
+// 		strcpy(regold,reg_packet);
+// 		LOG_INFO("%s",regold);
+// 		regback=false;
 
-	gdb_put_packet(connection, reg_packet, reg_packet_size);
+// 	}
+// 	if(resetg)
+// 		gdb_put_packet(connection, regold, 264);
+// 	else
+		gdb_put_packet(connection, reg_packet, reg_packet_size);
 	free(reg_packet);
 
 	free(reg_list);
@@ -2893,6 +2908,7 @@ static int gdb_query_packet(struct connection *connection,
 			&pos,
 			&size,
 			"PacketSize=%x;qXfer:memory-map:read%c;qXfer:features:read%c;qXfer:threads:read+;QStartNoAckMode+;vContSupported+",
+			
 			GDB_BUFFER_SIZE,
 			((gdb_use_memory_map == 1) && (flash_get_bank_count() > 0)) ? '+' : '-',
 			(gdb_target_desc_supported == 1) ? '+' : '-');
@@ -2980,7 +2996,8 @@ static int gdb_query_packet(struct connection *connection,
 	gdb_put_packet(connection, "", 0);
 	return ERROR_OK;
 }
-
+extern int resetcount;
+int stepcount=0;
 static bool gdb_handle_vcont_packet(struct connection *connection, const char *packet, int packet_size)
 {
 	struct gdb_connection *gdb_connection = connection->priv;
@@ -3145,9 +3162,19 @@ static bool gdb_handle_vcont_packet(struct connection *connection, const char *p
 					gdb_connection->frontend_state = TARGET_RUNNING;
 				return true;
 			}
-
-			retval = target_step(ct, current_pc, 0, 0);
-			if (retval == ERROR_TARGET_NOT_HALTED)
+			// LOG_INFO("RESERCOUNT  %d",resetcount);
+			// if((resetcount!=4) ||(ct->coreid==0)){
+			retval = target_step(ct, current_pc, 0, 0);		
+			// }else{
+			// 	LOG_INFO("SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS");
+			//    retval=target_resume(ct,1,0,0,0);
+			// // target_call_event_callbacks(ct, TARGET_EVENT_STEP_START);
+			// // target_call_event_callbacks(ct, TARGET_EVENT_STEP_END);
+			// 	retval = ERROR_OK;
+			//    resetcount=2;
+			//    resetg=true;
+			// }
+			   if (retval == ERROR_TARGET_NOT_HALTED)
 				LOG_INFO("target %s was not halted when step was requested", target_name(ct));
 
 			/* if step was successful send a reply back to gdb */
@@ -3395,7 +3422,7 @@ static int gdb_v_packet(struct connection *connection,
 
 	if (strncmp(packet, "vFlashDone", 10) == 0) {
 		uint32_t written;
-
+		
 		/* process the flashing buffer. No need to erase as GDB
 		 * always issues a vFlashErase first. */
 		target_call_event_callbacks(target,
@@ -3514,7 +3541,7 @@ static void gdb_sig_halted(struct connection *connection)
 	snprintf(sig_reply, 4, "T%2.2x", 2);
 	gdb_put_packet(connection, sig_reply, 3);
 }
-
+extern bool dbgtool;
 static int gdb_input_inner(struct connection *connection)
 {
 	/* Do not allocate this on the stack */
@@ -3528,7 +3555,7 @@ static int gdb_input_inner(struct connection *connection)
 	static bool warn_use_ext;
 
 	target = get_target_from_connection(connection);
-
+    // LOG_INFO("target cordid %d\n",target->coreid);
 	/* drain input buffer. If one of the packets fail, then an error
 	 * packet is replied, if applicable.
 	 *
@@ -3565,7 +3592,7 @@ static int gdb_input_inner(struct connection *connection)
 		// 		i++;
 		// 	}
 		// 	buf[offset] = 0;
-		// 	LOG_INFO("received packet: '%s'%s", buf, i < packet_size ? "..." : "");
+		// 	LOG_INFO("received packet: '%s'%s   %d", buf, i < packet_size ? "..." : "",target->coreid);
 		// }
 		if (packet_size > 0) {
 
@@ -3587,10 +3614,13 @@ static int gdb_input_inner(struct connection *connection)
 						retval = gdb_query_packet(connection, packet, packet_size);
 					break;
 				case 'g':
+				
 					retval = gdb_get_registers_packet(connection, packet, packet_size);
+					
 					break;
 				case 'G':
 					retval = gdb_set_registers_packet(connection, packet, packet_size);
+					
 					break;
 				case 'p':
 					retval = gdb_get_register_packet(connection, packet, packet_size);
@@ -3702,6 +3732,12 @@ static int gdb_input_inner(struct connection *connection)
 						gdb_con->attached = false;
 						break;
 					}
+					if (strncmp(target->type->name, "cortex_m", 8) == 0)
+							target_resume(target, 1, 0x0, 0, 0);
+					if (strncmp(target->type->name, "wch_riscv", 9) == 0) {				
+							wlink_quitreset();
+
+						}
 					gdb_put_packet(connection, "OK", 2);
 					return ERROR_SERVER_REMOTE_CLOSED;
 				case '!':

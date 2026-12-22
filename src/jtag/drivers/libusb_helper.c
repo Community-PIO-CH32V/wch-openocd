@@ -155,7 +155,7 @@ static bool jtag_libusb_match_serial(struct libusb_device_handle *device,
 	free(alternate_serial);
 	return match;
 }
-
+extern bool hs;
 int jtag_libusb_open(const uint16_t vids[], const uint16_t pids[],
 		struct libusb_device_handle **out,
 		adapter_get_alternate_serial_fn adapter_get_alternate_serial)
@@ -179,6 +179,9 @@ int jtag_libusb_open(const uint16_t vids[], const uint16_t pids[],
 
 		if (!jtag_libusb_match_ids(&dev_desc, vids, pids))
 			continue;
+		if(dev_desc.bcdUSB >= 0x200){
+			hs=true;
+		}
 
 		if (adapter_usb_get_location() && !jtag_libusb_location_equal(devs[idx]))
 			continue;

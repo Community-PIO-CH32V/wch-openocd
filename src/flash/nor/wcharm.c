@@ -117,7 +117,7 @@
 #define FLASH_WRITE_TIMEOUT 10
 #define FLASH_ERASE_TIMEOUT 1000
 
-int wch_arm_chip;
+extern int wch_arm_chip;
 static const uint8_t ch32f2_flash_write_code[] = {   
      0x80, 0xB4, 0x89, 0xB0, 0x00, 0xAF, 0x78, 0x60, 0x39, 0x60, 0x7B, 0x68, 0xBB, 0x61, 0x35, 0x4B, 
     0xFB, 0x61, 0x3B, 0x68, 0xFF, 0x33, 0x1B, 0x0A, 0x3B, 0x61, 0x33, 0x4B, 0x1B, 0x69, 0x32, 0x4A, 
@@ -208,7 +208,7 @@ FLASH_BANK_COMMAND_HANDLER(ch32x_flash_bank_command)
 
 	return ERROR_OK;
 }
-static int get_ch32x_info(struct flash_bank *bank, char *buf, int buf_size)
+static int get_ch32x_info(struct flash_bank *bank, struct command_invocation *cmd)
 {
 	return ERROR_OK;
 }
@@ -406,7 +406,7 @@ static int ch32x_write_options(struct flash_bank *bank)
 
 	/* program option bytes */
 	for(int i=0;i<8;i++){
-		retval = target_read_u16(target, ch32_OB_RDP+ 16*i , pbuf[i]);
+		retval = target_read_u16(target, ch32_OB_RDP+ 16*i , &pbuf[i]);
 		if (retval != ERROR_OK)
 			return retval;
 	}
@@ -458,7 +458,7 @@ static int ch32x_protect_check(struct flash_bank *bank)
 	return ERROR_OK;
 }
 
-static int ch32x_erase(struct flash_bank *bank, int first, int last)
+static int ch32x_erase(struct flash_bank *bank, unsigned int first, unsigned int last)
 {
 	
 	
@@ -511,7 +511,7 @@ static int ch32x_erase(struct flash_bank *bank, int first, int last)
 	return ERROR_OK;
 }
 
-static int ch32x_protect(struct flash_bank *bank, int set, int first, int last)
+static int ch32x_protect(struct flash_bank *bank, int set, unsigned int first, unsigned  int last)
 {
 	
 	struct target *target = bank->target;

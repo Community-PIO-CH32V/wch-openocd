@@ -2263,6 +2263,7 @@ int riscv_openocd_poll(struct target *target)
 
 	if (target->debug_reason == DBG_REASON_BREAKPOINT) {
 		int retval;
+	
 		switch (riscv_semihosting(target, &retval)) {
 			case SEMI_NONE:
 			case SEMI_WAITING:

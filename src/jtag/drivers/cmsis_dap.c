@@ -270,10 +270,13 @@ static int queued_retval;
 static uint8_t output_pins = SWJ_PIN_SRST | SWJ_PIN_TRST;
 
 static struct cmsis_dap *cmsis_dap_handle;
-
+extern void armflashprotect(uint8_t protect_stat);
+extern void armchipid(char* arc);
+int wch_arm_chip=0;
+uint8_t protect_stat=0;
 
 static int cmsis_dap_quit(void);
-
+extern void wlink_armversion(struct cmsis_dap *dap);
 static int cmsis_dap_open(void)
 {
 	const struct cmsis_dap_backend *backend = NULL;
@@ -309,7 +312,10 @@ static int cmsis_dap_open(void)
 	dap->backend = backend;
 
 	cmsis_dap_handle = dap;
-
+	wlink_armversion(dap);
+	
+	if(wch_arm_chip!=0)
+		armflashprotect(protect_stat);
 	return ERROR_OK;
 }
 
@@ -2092,7 +2098,29 @@ static const struct command_registration cmsis_dap_subcommand_handlers[] = {
 	COMMAND_REGISTRATION_DONE
 };
 
+COMMAND_HANDLER(chip_id){
 
+
+	armchipid(CMD_ARGV[0]);
+
+	return ERROR_OK;
+
+}
+COMMAND_HANDLER(flash_protect){
+	if(CMD_ARGV[0])
+	{
+		if((strcmp(CMD_ARGV[0],"on")==0)){
+			protect_stat =0x03;
+		}else if(strcmp(CMD_ARGV[0],"off")==0){
+			protect_stat =0x02;
+		}
+	}else{
+
+		LOG_ERROR("The protect arg is empty");
+	}
+   return ERROR_OK;
+
+}
 static const struct command_registration cmsis_dap_command_handlers[] = {
 	{
 		.name = "cmsis-dap",
@@ -2114,6 +2142,20 @@ static const struct command_registration cmsis_dap_command_handlers[] = {
 		.mode = COMMAND_CONFIG,
 		.help = "set the communication backend to use (USB bulk or HID).",
 		.usage = "(auto | usb_bulk | hid)",
+	},
+	{
+		.name = "chip_id",
+		.handler = &chip_id,
+		.mode = COMMAND_CONFIG,
+		.help = "",
+		.usage = "[count]",
+	},
+	{
+		.name = "flash_protect",
+		.handler = &flash_protect,
+		.mode = COMMAND_CONFIG,
+		.help = "",
+		.usage = "[count]",
 	},
 #if BUILD_CMSIS_DAP_USB
 	{
