@@ -112,6 +112,9 @@ fix_stamps() {
 }
 if [ -f "$SRC/aclocal.m4" ] && git -C "$SRC" ls-files --error-unmatch configure >/dev/null 2>&1; then
   fix_stamps "$SRC"
+  # new mtimes, same contents: refresh the index, or guess-rev.sh (git
+  # diff-index) calls the tree "-dirty"
+  git -C "$SRC" update-index -q --refresh || true
 fi
 mkdir -p "$WORK/openocd"
 cd "$WORK/openocd"
@@ -192,6 +195,16 @@ esac
 echo "runtime libraries of $EXE:"; echo "$LIBS" | sed 's/^/  /'
 BAD=$(echo "$LIBS" | grep -Ev "$ALLOWED" || true)
 if [ -n "$BAD" ]; then echo "ERROR: non-system runtime libraries: $BAD" >&2; exit 1; fi
+# Everything else is linked statically, so the executable needs no library
+# search path: an RPATH/RUNPATH (Linux) or LC_RPATH/@rpath (macOS) would
+# point at the build machine.
+case "$TARGET" in
+  linux-*) RP=$(readelf -d "$BIN" | grep -E 'RPATH|RUNPATH' || true) ;;
+  darwin-*) RP=$( { otool -l "$BIN" | grep -A2 LC_RPATH; echo "$LIBS" | grep -E '^@(rpath|loader_path|executable_path)/'; } || true) ;;
+  *) RP="" ;;
+esac
+if [ -n "$RP" ]; then echo "ERROR: library search path in $EXE: $RP" >&2; exit 1; fi
+echo "no RPATH/RUNPATH"
 
 NAME=tool-openocd-riscv-wch-$TARGET-$PKG_VERSION
 (cd "$PKG" && tar --format=ustar -czf "$OUT/$NAME.tar.gz" .)
