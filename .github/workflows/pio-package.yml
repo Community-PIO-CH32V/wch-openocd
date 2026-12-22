@@ -1,0 +1,134 @@
+name: PlatformIO packages
+
+# Builds self-contained tool-openocd-riscv-wch packages (statically linked,
+# no runtime libraries to install) for Windows, Linux and macOS.
+# Runs on demand or for a v* tag; a tag also creates a release with the archives.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "package.json version (empty: 2.1300.<yymmdd>)"
+        required: false
+        default: ""
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  PKG_VERSION: ${{ inputs.version }}
+
+jobs:
+  build-linux-windows:
+    name: ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    # Ubuntu 20.04 for an old glibc (2.31), so the Linux binary runs on older distributions
+    container: ubuntu:20.04
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [linux-x64, windows-x86]
+    steps:
+      - name: Install git
+        run: apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Install build dependencies
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          sh contrib/pio/deps-ubuntu.sh
+      - name: Build
+        run: bash contrib/pio/build.sh ${{ matrix.target }}
+      - uses: actions/upload-artifact@v5
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  build-macos:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # both on Apple Silicon: x86_64 is cross-compiled (Homebrew no
+          # longer supports Intel runners)
+          - target: darwin-x64
+            os: macos-15
+          - target: darwin-arm64
+            os: macos-15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Install build dependencies
+        run: |
+          brew install autoconf automake libtool pkg-config texinfo
+          echo "$(brew --prefix texinfo)/bin" >> "$GITHUB_PATH"
+      - name: Build
+        run: bash contrib/pio/build.sh ${{ matrix.target }}
+      - uses: actions/upload-artifact@v5
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  # run the packaged binaries on clean machines (no build tools or libraries installed)
+  test:
+    name: test ${{ matrix.target }}
+    needs: [build-linux-windows, build-macos]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: windows-x86
+            os: windows-latest
+            exe: bin/openocd.exe
+          - target: linux-x64
+            os: ubuntu-latest
+            exe: bin/openocd
+          - target: darwin-arm64
+            os: macos-15
+            exe: bin/openocd
+          # x86_64 binary under Rosetta 2
+          - target: darwin-x64
+            os: macos-15
+            exe: bin/openocd
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: ${{ matrix.target }}
+      - name: Run
+        run: |
+          if [ "${{ matrix.target }}" = darwin-x64 ]; then /usr/sbin/softwareupdate --install-rosetta --agree-to-license || true; fi
+          mkdir pkg && tar -xzf *.tar.gz -C pkg && cd pkg
+          file ${{ matrix.exe }} || true
+          cat package.json
+          ./${{ matrix.exe }} --version
+          ./${{ matrix.exe }} -s scripts -s bin -c "adapter list" -c shutdown 2>&1 | tee adapters.txt
+          grep -q wlinke adapters.txt
+          grep -q cmsis-dap adapters.txt
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz --repo "$GITHUB_REPOSITORY" \
+            --title "$GITHUB_REF_NAME" \
+            --notes "PlatformIO packages (tool-openocd-riscv-wch) built from $GITHUB_SHA. Statically linked; on Windows the WCH-Link RV mode needs WCHLinkDLL.DLL from the WCH-Link driver."

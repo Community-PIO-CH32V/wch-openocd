@@ -1,0 +1,3 @@
+# PlatformIO package builds
+/build-pio/
+/dist/
