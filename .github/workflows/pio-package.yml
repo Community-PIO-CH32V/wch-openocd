@@ -47,19 +47,12 @@ jobs:
           path: dist/*.tar.gz
           if-no-files-found: error
 
+  # Both macOS targets in one job on Apple Silicon (x86_64 is cross-compiled;
+  # Homebrew no longer supports Intel runners). One job instead of two: with
+  # two macOS jobs per run, the second one repeatedly got no runner.
   build-macos:
-    name: ${{ matrix.target }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # both on Apple Silicon: x86_64 is cross-compiled (Homebrew no
-          # longer supports Intel runners)
-          - target: darwin-x64
-            os: macos-15
-          - target: darwin-arm64
-            os: macos-15
+    name: darwin-arm64 + darwin-x64
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
         with:
@@ -68,12 +61,19 @@ jobs:
         run: |
           brew install autoconf automake libtool pkg-config texinfo
           echo "$(brew --prefix texinfo)/bin" >> "$GITHUB_PATH"
-      - name: Build
-        run: bash contrib/pio/build.sh ${{ matrix.target }}
+      - name: Build darwin-arm64
+        run: bash contrib/pio/build.sh darwin-arm64
+      - name: Build darwin-x64
+        run: bash contrib/pio/build.sh darwin-x64
       - uses: actions/upload-artifact@v5
         with:
-          name: ${{ matrix.target }}
-          path: dist/*.tar.gz
+          name: darwin-arm64
+          path: dist/*darwin-arm64*.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v5
+        with:
+          name: darwin-x64
+          path: dist/*darwin-x64*.tar.gz
           if-no-files-found: error
 
   # run the packaged binaries on clean machines (no build tools or libraries installed)
@@ -91,11 +91,8 @@ jobs:
           - target: linux-x64
             os: ubuntu-latest
             exe: bin/openocd
-          - target: darwin-arm64
-            os: macos-15
-            exe: bin/openocd
-          # x86_64 binary under Rosetta 2
-          - target: darwin-x64
+          # both macOS packages in one job, x86_64 under Rosetta 2
+          - target: darwin
             os: macos-15
             exe: bin/openocd
     defaults:
@@ -104,17 +101,24 @@ jobs:
     steps:
       - uses: actions/download-artifact@v5
         with:
-          name: ${{ matrix.target }}
+          pattern: ${{ matrix.target }}*
+          merge-multiple: true
       - name: Run
         run: |
-          if [ "${{ matrix.target }}" = darwin-x64 ]; then /usr/sbin/softwareupdate --install-rosetta --agree-to-license || true; fi
-          mkdir pkg && tar -xzf *.tar.gz -C pkg && cd pkg
-          file ${{ matrix.exe }} || true
-          cat package.json
-          ./${{ matrix.exe }} --version
-          ./${{ matrix.exe }} -s scripts -s bin -c "adapter list" -c shutdown 2>&1 | tee adapters.txt
-          grep -q wlinke adapters.txt
-          grep -q cmsis-dap adapters.txt
+          if [ "${{ matrix.target }}" = darwin ]; then /usr/sbin/softwareupdate --install-rosetta --agree-to-license || true; fi
+          for f in *.tar.gz; do
+            echo "::group::$f"
+            rm -rf pkg && mkdir pkg && tar -xzf "$f" -C pkg
+            (cd pkg
+             file ${{ matrix.exe }} || true
+             cat package.json
+             ./${{ matrix.exe }} --version
+             ./${{ matrix.exe }} -s scripts -s bin -c "adapter list" -c shutdown 2>&1 | tee adapters.txt
+             grep -q wlinke adapters.txt
+             grep -q cmsis-dap adapters.txt)
+            echo "::endgroup::"
+          done
+          ls *.tar.gz
 
   release:
     if: startsWith(github.ref, 'refs/tags/')
